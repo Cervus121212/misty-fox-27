@@ -1,119 +1,131 @@
-# Verdant Drift 🌱
+# Verdant Drift
 
 [![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 [![rank](https://make.fun/badge/make-minecraft-01/Cervus121212/misty-fox-27/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 [![reward](https://make.fun/badge/make-minecraft-01/Cervus121212/misty-fox-27/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 
-**A first-person voxel sky-garden where you don't mine your way up — you grow it.**
+**A seedgrowth voxel sky-garden. Don't just mine the world — grow it.**
 
-[![made for make.fun](https://img.shields.io/badge/make.fun-voxel%20sandbox-a8e66f?style=flat-square)](https://make.fun)
-[![bounty](https://img.shields.io/badge/bounty-make--minecraft--01-7ef3d8?style=flat-square)](https://make.fun)
-[![engine](https://img.shields.io/badge/engine-three.js%20r187-f6d78a?style=flat-square)](https://threejs.org)
-[![licence](https://img.shields.io/badge/licence-MIT-ffc46b?style=flat-square)](LICENSE)
-
-Three islands float above a cloud sea, and dusk is seven minutes away. The Heart Tree is the only thing
-that can hold the light, and it needs **twelve sunspores** and **eight more to bloom**.
-
-Mining alone will never get you there. That is the twist.
-
-![Verdant Drift title screen](screenshots/1-title.jpg)
+Three islands drift above a cloud sea. Mining alone can never supply enough
+material: the only way to get blocks in bulk is to plant seeds, tend them through
+three visible growth stages, water them with dew, and harvest. Bridge the gaps with
+grown cloudwood, gather sunspores from glowcaps, and plant the Heartseed at the
+heartstone of the far island — then feed it 8 sunspores so the Heart Tree blooms
+before dusk swallows the drift.
 
 ## The twist: seedgrowth
 
-Break loam and you get a seed. Press **E** on loam and the seed sinks in, then grows through **three visible
-stages** — sprout, sapling, young tree — over roughly half a minute. Cut the mature tree and it gives
-**cloudwood blocks**: the only practical material for bridging the void.
+- **Plant, don't strip-mine.** Every hotbar block has a seed. Plant on loam (E),
+  watch sprout → sapling → full block/tree, then harvest it for a pile of blocks.
+- **Water is the skill.** Dew from glowcaps halves whatever growth time is left (Q).
+  Lay out seedbeds, protect saplings, and time harvests against the dusk clock.
+- **Farms are the engine.** A harvested cloudwood tree gives 6 cloudwood and often a
+  seed back; the first bridge east is built from material you grew, not found.
 
-Dew, collected from glowcap crystals, halves the time still left on a seedbed. A farm, laid out early and
-watered, is what makes a run possible. Mines are for seeds and gems; farms are the quarry.
+## The run
 
-## How a run goes
-
-1. **Break loam** for seeds and blocks. **Break glowcaps** for a sunspore and a dew sac.
-2. **Sow seedbeds** on loam and **water them** — the HUD tracks growing plants.
-3. **Bridge to the east and south islands** with grown cloudwood. Each island keeps glowcaps (14 exist in all).
-4. **Plant the Heartseed** at the heartstone in camp and **feed it 8 sunspores**.
-5. The Heart Tree blooms: **win**. Fall off the islands three times, or let dusk arrive: **wither**.
+| | |
+|---|---|
+| Goal | Plant the Heartseed at Emberheart's heartstone and feed it 8 sunspores |
+| Clock | 7 minutes until dusk (the sky darkens as the bar empties) |
+| Lives | 3 — falling off an island respawns you at camp and costs one |
+| Sunspores | 12 seeded across the three islands; 8 are needed to bloom the Heart Tree |
+| Lose | 3 falls, or dusk arrives before the bloom |
+| Win | The Heart Tree blooms → score screen and a fresh drift on R |
 
 ## Controls
 
-| Action | Key |
-| --- | --- |
-| Move | `W` `A` `S` `D` |
-| Look | Mouse (pointer lock) |
-| Jump | `Space` |
-| Break block | Left click (hold to keep digging) |
-| Place block | Right click (hold to keep building) |
-| Hotbar | `1` – `5` |
-| Plant seed / Heartseed | `E` |
-| Water with dew | `Q` |
-| Restart | `R` |
-| Pause | `Esc` |
+| Input | Action |
+|---|---|
+| `W A S D` | move |
+| mouse | look (pointer lock) |
+| `Space` | jump |
+| left click | break block / harvest a grown plant |
+| right click | place the selected block |
+| `1`–`5` | select loam, cloudwood, leafbloom, bloomstone, glowcap |
+| `E` | plant the selected kind's seed (or the Heartseed at the heartstone) |
+| `Q` | water the seedling you look at, using dew |
+| `R` | restart the run |
+| `Esc` | pause |
 
-## HUD
+The HUD tracks sunspores (0/12), the Heart Tree feed count, hearts, the dusk bar and
+your seed counts. Contextual hints appear under the crosshair.
 
-Sunspores collected (goal 12) · seeds · dew · growing plants · three hearts · the dusk bar with the
-time left · the objective line · the five-slot hotbar with live counts.
+## The world
 
-## The eight blocks
+One seeded, deterministic chain of three floating islands (~64×48 blocks each) built
+from eight original block kinds: **loam, mossrock, bloomstone, glowcap, cloudwood,
+leafbloom, heartwood, skystone**. Procedural canvas textures and WebAudio-synthesised
+sound — the game loads no image, audio or network asset.
 
-`loam` · `mossrock` · `bloomstone` · `glowcap crystal` · `cloudwood` · `leafbloom` · `heartwood` · `skystone`
+- **Dawnhollow** — camp, first seedbeds, the gentlest rim.
+- **Mistrest** — a higher, narrower island reached by a grown bridge.
+- **Emberheart** — the heartstone plaza and the Heart Tree.
 
-Every texture is painted procedurally on a 16×16 canvas from a seeded hash — no image files, no network
-requests, no borrowed art. All sound is synthesised with WebAudio (dig, place, plant, dew, growth shimmer,
-harvest, hurt, bloom, wither) over a slow ambient pad that tightens as the light goes.
+### Block & seed reference
 
-## Run it
+| Block | Grown from | Growth | Harvest | Found by mining |
+|---|---|---|---|---|
+| Loam | loam seed | 24 s | 3 loam | topsoil, 1 loam + seed chance |
+| Cloudwood | cloudwood seed | 34 s | 6 cloudwood (+leafy tree) | trunks and branches |
+| Leafbloom | leafbloom seed | 27 s | 4 leafbloom | canopies |
+| Bloomstone | bloomstone seed | 30 s | 3 bloomstone | sparkled outcrops |
+| Glowcap | glowcap seed | 38 s | 2 glowcap + dew | island rims, holds sunspores |
+| Mossrock | — | — | — | cliff strata, drops loam |
+| Skystone | — | — | — | deep rock, crumbles to dust |
+| Heartwood | Heartseed only | — | — | unbreakable; the heartstone |
 
-The game is plain static files and three.js is vendored under `game/vendor/`, so it plays offline.
+Watering halves the remaining growth time on any seedbed, so a 34 s cloudwood tree
+can be ready in 17 s — the difference between one bridge and two before dusk.
+
+### Determinism
+
+World generation uses a mulberry32 stream seeded from `?seed=` (default `8128`): the
+same seed always grows byte-for-byte the same islands, trees, glowcaps and heartstone,
+so a screenshot can be reproduced exactly. `?shot=` scenes build only from that state.
+
+## Play it
 
 ```bash
-node serve.ts                     # http://localhost:8080/game/
+node serve.ts        # → http://localhost:8080/game/index.html
 ```
 
-Or open `game/index.html` through any static file server (ES modules need `http://`, not `file://`).
+Plain static files: no build step, no install. three.js r187 is vendored under
+`game/vendor/` and loaded through an import map.
 
-### Screenshot scenes
+Screenshot scenes are deterministic, for review and captures:
 
-`?shot=title|play|build|win&seed=N` stages a deterministic scene (title, seedbeds at all three growth
-stages, the cloudwood bridge, the bloom) and sets `window.__shotReady` once it is rendered.
+```
+game/index.html?shot=title|play|build|win&seed=8128
+```
 
-## Hand in
+## Entry build
 
 ```bash
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-`main.ts` (Node 22+, standard library only) copies `game/` and `screenshots/` to the output directory and
-writes `dossier.json` with make.fun's own `buildDossier`. Two runs from the same tree are byte-identical.
+`main.ts` copies `game/` and `screenshots/` into the output folder and writes
+`dossier.json` with the kit's own `buildDossier` (Node 22+, stdlib only).
+`tools/playtest.mjs` drives the real game in headless Chromium through mining,
+planting, watering, harvesting, bridging, the win, a fall and the dusk loss;
+`tools/capture.mjs` re-captures the four 1280×720 JPEG screenshots.
 
-## Repository map
+## Screenshots
 
-```
-game/index.html        page, import map, HUD markup and overlays
-game/style.css         HUD, overlays, vignette
-game/src/main.js       boot, loop, mining/placing/planting rules, win and loss
-game/src/world.js      seeded three-island voxel generator and chunk mesher
-game/src/blocks.js     procedural canvas textures and the eight block materials
-game/src/player.js     first-person body, collision, inventory, raycast actions
-game/src/input.js      keyboard, pointer lock, action hooks
-game/src/growth.js     seedbeds: stages, watering, maturity, harvest yield
-game/src/sky.js        gradient dome, sun, void clouds, stars, dusk lighting
-game/src/audio.js      WebAudio synth for every sound
-game/src/particles.js  instanced cube burst pool
-game/src/ui.js         HUD, title, pause, bloom and wither screens
-game/src/shots.js      ?shot= scene staging
-game/src/config.js     tuning, island layout, block ids
-game/src/random.js     mulberry32, hashes and value noise
-serve.ts               local static server
-main.ts                hand-in program (copies + dossier)
-shots.json             the scene each screenshot came from
-tools/capture.mjs      headless Chrome capture (CDP, no dependencies)
-tools/playtest.mjs     headless Chrome playtest assertions (CDP, no dependencies)
-```
+| File | Scene |
+|---|---|
+| `screenshots/1-title.jpg` | Title — the three islands over the void (cover) |
+| `screenshots/2-play.jpg` | Play — a seedbed with all three growth stages and the HUD |
+| `screenshots/3-bridge.jpg` | Bridge — grown cloudwood spanning Dawnhollow to Mistrest |
+| `screenshots/4-bloom.jpg` | Win — the Heart Tree blooming at dusk |
+
+All four are unedited 1280×720 JPEG renders of the game's own output.
 
 ## Credits
 
-Built in a single Freebuff session for make.fun's **Make Minecraft (with a twist!)** bounty.
-Original game, blocks, art and sound; [three.js](https://threejs.org) r187 is vendored under
-`game/vendor/` with its MIT licence. This project is MIT licensed — see [LICENSE](LICENSE).
+Designed and built for **make.fun bounty make-minecraft-01**. Original code, art and
+sound: procedural voxel textures, a custom first-person voxel engine on three.js, and
+WebAudio synthesised effects and ambience. No Minecraft names, assets or levels.
+
+MIT licensed — see [LICENSE](LICENSE).

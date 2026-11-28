@@ -1,114 +1,112 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Verdant Drift — a seedgrowth voxel sky garden</title>
-    <meta name="description" content="Verdant Drift: mine, plant and grow a floating voxel world before dusk. Built with three.js." />
-    <link rel="stylesheet" href="./style.css" />
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "./vendor/three.min.js"
-        }
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Verdant Drift — grow a world above the void</title>
+  <meta name="description" content="A voxel sky-garden sandbox: plant seeds that grow into blocks, bridge three floating islands and grow the Heart Tree before dusk." />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="loading" class="loading"><span>seeding the islands…</span></div>
+
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="panel spore-panel">
+        <div class="label">sunspores</div>
+        <div class="value" id="spore-count">0 / 12</div>
+        <div class="meter"><i id="spore-meter"></i></div>
+      </div>
+
+      <div class="panel goal-panel">
+        <div class="label">the promise</div>
+        <div id="goal-line">Grow the Heart Tree before dusk</div>
+        <div id="heart-line">Heart Tree: seed not planted</div>
+      </div>
+
+      <div class="panel dusk-panel">
+        <div class="label">dusk</div>
+        <div class="timer"><i id="timer-fill"></i></div>
+        <div id="timer-label">dusk in 7:00</div>
+        <div class="pips">
+          <div id="lives" class="lives"></div>
+          <div id="dew-line">dew <b id="dew-count">2</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div class="bottom-stack">
+      <div id="hint" class="hint"></div>
+      <div id="toast" class="toast"></div>
+      <div id="selected-kind" class="hidden">Loam</div>
+      <div id="hotbar" class="hotbar"></div>
+    </div>
+
+    <button id="pause-btn" class="corner-btn pause-btn" title="Pause (Esc)">Pause</button>
+    <button id="mute-btn" class="corner-btn mute-btn" title="Toggle sound">Sound on</button>
+  </div>
+
+  <div id="dusk-vignette" class="dusk-vignette"></div>
+
+  <section id="title-screen" class="overlay title-overlay">
+    <div class="title-card">
+      <div class="eyebrow">make-minecraft-01 · seedgrowth voxel garden</div>
+      <h1>VERDANT <span>DRIFT</span></h1>
+      <p class="tagline">
+        Three islands drift above the void. Mining alone will never be enough —
+        plant seeds, tend the saplings, bridge the gaps, and grow the Heart Tree before dusk.
+      </p>
+      <button id="start-btn" class="primary-btn">Enter the drift</button>
+      <div class="controls">
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>move</span></div>
+        <div><kbd>mouse</kbd><span>look</span><kbd>space</kbd><span>jump</span></div>
+        <div><kbd>left click</kbd><span>break / harvest</span><kbd>right click</kbd><span>place</span></div>
+        <div><kbd>E</kbd><span>plant seed</span><kbd>Q</kbd><span>water with dew</span></div>
+        <div><kbd>1–5</kbd><span>hotbar</span><kbd>R</kbd><span>restart</span><kbd>esc</kbd><span>pause</span></div>
+      </div>
+      <p class="footnote">Seedgrowth twist: every building block can be grown. Farms, not mines, are the engine.</p>
+    </div>
+  </section>
+
+  <section id="pause-screen" class="overlay pause-overlay hidden">
+    <div class="card">
+      <h2>Still air</h2>
+      <p>The drift waits. Your islands, saplings and dusk clock are on hold.</p>
+      <button id="resume-btn" class="primary-btn">Back to the garden</button>
+      <p class="small">Esc or R also continues / restarts</p>
+    </div>
+  </section>
+
+  <section id="win-screen" class="overlay win-overlay hidden">
+    <div class="card win-card">
+      <div class="eyebrow">the islands hold</div>
+      <h2>The Heart Tree Blooms</h2>
+      <p>Sunspores light the canopy and the dusk turns back. Every island breathes again.</p>
+      <div id="win-stats" class="stats"></div>
+      <button id="win-restart" class="primary-btn">Drift again (R)</button>
+    </div>
+  </section>
+
+  <section id="wither-screen" class="overlay wither-overlay hidden">
+    <div class="card wither-card">
+      <div class="eyebrow">the drift goes quiet</div>
+      <h2>The Garden Withers</h2>
+      <p id="wither-reason">Dusk has swallowed the islands.</p>
+      <div id="wither-stats" class="stats"></div>
+      <button id="wither-restart" class="primary-btn">Try the drift again (R)</button>
+    </div>
+  </section>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.min.js"
       }
-    </script>
-  </head>
-  <body>
-    <canvas id="view" aria-label="Verdant Drift game view"></canvas>
-    <div id="vignette"></div>
-
-    <div id="hud" class="hidden">
-      <div id="hud-top">
-        <div id="goal-wrap">
-          <span class="eyebrow">Objective</span>
-          <div id="goal">Plant the Heartseed at the heartstone</div>
-        </div>
-        <div id="dusk-wrap">
-          <div id="dusk">
-            <div id="dusk-fill"></div>
-          </div>
-          <div id="dusk-label">Dusk in 7:00</div>
-        </div>
-      </div>
-
-      <div id="hud-left">
-        <div id="sunspores" class="pill"><b>0</b><span>/12</span><em>sunspores</em></div>
-        <div id="pouch">
-          <div class="pouch-row"><span class="pouch-icon seed"></span><span>Seeds</span><b id="seeds">0</b></div>
-          <div class="pouch-row"><span class="pouch-icon dew"></span><span>Dew</span><b id="dew">0</b></div>
-          <div class="pouch-row"><span class="pouch-icon sprout"></span><span>Growing</span><b id="plants">0</b></div>
-        </div>
-        <div id="hearts" aria-label="lives"></div>
-      </div>
-
-      <div id="crosshair"><span></span><span></span></div>
-
-      <div id="hotbar"></div>
-      <div id="toast"></div>
-      <div id="hint">WASD move &middot; Space jump &middot; LMB break &middot; RMB place &middot; E plant / heartseed &middot; Q water &middot; Esc pause</div>
-    </div>
-
-    <div id="title" class="overlay">
-      <div class="panel title-panel">
-        <div class="kicker">make.fun &middot; voxel sandbox</div>
-        <h1>Verdant<span>Drift</span></h1>
-        <p class="tagline">
-          Three islands float above the cloud sea. Mining alone will not build your bridge:
-          <strong>seeds grow into blocks</strong>, and the Heart Tree must bloom before dusk.
-        </p>
-        <div class="title-grid">
-          <div>
-            <h2>The twist: seedgrowth</h2>
-            <p>Break loam for seeds, press <kbd>E</kbd> on loam to sow, then <kbd>Q</kbd> with dew to halve the wait.
-              Every seed matures into cloudwood you can cut &mdash; farms, not mines, are your quarry.</p>
-          </div>
-          <div>
-            <h2>Your run</h2>
-            <ul>
-              <li>Collect <strong>12 sunspores</strong> from glowcap crystals across all three islands.</li>
-              <li>Bridge the void with grown cloudwood.</li>
-              <li>Plant the Heartseed at the heartstone and feed it <strong>8 sunspores</strong>.</li>
-              <li>Three lives. Seven minutes of daylight. Then the islands wither.</li>
-            </ul>
-          </div>
-        </div>
-        <div class="controls-row">
-          <span><kbd>WASD</kbd> move</span>
-          <span><kbd>Mouse</kbd> look</span>
-          <span><kbd>Space</kbd> jump</span>
-          <span><kbd>LMB</kbd> break</span>
-          <span><kbd>RMB</kbd> place</span>
-          <span><kbd>1-5</kbd> hotbar</span>
-          <span><kbd>E</kbd> plant</span>
-          <span><kbd>Q</kbd> dew</span>
-          <span><kbd>R</kbd> restart</span>
-        </div>
-        <button id="start-button">Click to drift in</button>
-        <div id="seed-label" class="seed-label">world seed 20261128</div>
-      </div>
-    </div>
-
-    <div id="pause" class="overlay hidden">
-      <div class="panel small">
-        <h2>Paused</h2>
-        <p>The islands wait, but the sun does not.</p>
-        <button id="resume-button">Resume drifting</button>
-        <button id="restart-button" class="ghost">Restart the run</button>
-        <div class="keys-note">Esc or click the world to keep playing</div>
-      </div>
-    </div>
-
-    <div id="end" class="overlay hidden">
-      <div class="panel end-panel">
-        <div class="kicker" id="end-kicker">Verdant Drift</div>
-        <h2 id="end-title">THE HEART TREE BLOOMS</h2>
-        <p id="end-body"></p>
-        <div id="end-stats"></div>
-        <button id="end-restart">Press R to grow again</button>
-      </div>
-    </div>
-
-    <script type="module" src="./src/main.js"></script>
-  </body>
+    }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</body>
 </html>

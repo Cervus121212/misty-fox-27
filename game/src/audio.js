@@ -1,175 +1,201 @@
-// All sound in Verdant Drift is synthesised with WebAudio: no audio files.
-// A soft pad holds the ambience; actions get short shaped blips.
+// All sound is synthesised with WebAudio — no audio files anywhere.
+// The context is created on the first click, as browsers require.
 
-export class AudioEngine {
+export class GameAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
-    this.pad = null;
+    this.ambient = null;
     this.muted = false;
     this.ready = false;
   }
 
-  /** Browsers require a gesture before audio starts; main calls this on first click. */
-  init() {
-    if (this.ready) return;
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
+  ensure() {
+    if (this.ready) return true;
     try {
-      this.ctx = new Ctx();
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return false;
+      this.ctx = new Ctor();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.5;
+      this.master.connect(this.ctx.destination);
+      this.ready = true;
+      this.startAmbient();
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return true;
     } catch {
-      return;
+      this.ready = false;
+      return false;
     }
-    this.master = this.ctx.createGain();
-    this.master.gain.value = 0.5;
-    this.master.connect(this.ctx.destination);
-    this.ready = true;
-    this.startPad();
   }
 
-  resume() {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  get now() {
+    return this.ctx ? this.ctx.currentTime : 0;
   }
 
-  startPad() {
-    if (!this.ctx) return;
-    const pad = this.ctx.createGain();
-    pad.gain.value = 0.045;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 780;
-    pad.connect(filter);
-    filter.connect(this.master);
-    const freqs = [110, 164.81, 220];
-    this.padVoices = [];
-    freqs.forEach((f, i) => {
-      const osc = this.ctx.createOscillator();
-      osc.type = i === 1 ? 'triangle' : 'sine';
-      osc.frequency.value = f;
-      const lfo = this.ctx.createOscillator();
-      lfo.frequency.value = 0.05 + i * 0.023;
-      const lfoGain = this.ctx.createGain();
-      lfoGain.gain.value = 0.6 + i * 0.4;
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc.detune);
-      osc.connect(pad);
-      osc.start();
-      lfo.start();
-      this.padVoices.push(osc);
-    });
-    this.pad = pad;
-  }
-
-  /** Set the pad's brightness: higher as dusk closes in. */
-  setTension(t) {
-    if (!this.pad || !this.ctx) return;
-    this.pad.gain.setTargetAtTime(0.045 + t * 0.03, this.ctx.currentTime, 1.5);
-  }
-
-  tone({ freq = 440, type = 'sine', dur = 0.16, gain = 0.2, slide = 0, delay = 0, filter = 0 }) {
-    if (!this.ready || !this.ctx || this.muted) return;
-    const now = this.ctx.currentTime + delay;
+  tone({
+    freq = 440, type = 'sine', dur = 0.2, gain = 0.2,
+    attack = 0.01, slide = 0, delay = 0, detune = 0,
+  } = {}) {
+    if (!this.ensure()) return;
+    const t0 = this.now + delay;
     const osc = this.ctx.createOscillator();
-    const env = this.ctx.createGain();
+    const g = this.ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), now + dur);
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.exponentialRampToValueAtTime(gain, now + 0.012);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    let node = osc;
-    if (filter) {
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = filter;
-      osc.connect(lp);
-      node = lp;
-    }
-    osc.connect(env);
-    if (filter) node.connect(env);
-    env.connect(this.master);
-    osc.start(now);
-    osc.stop(now + dur + 0.05);
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t0 + dur);
+    if (detune) osc.detune.value = detune;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t0 + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g).connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
   }
 
-  noise({ dur = 0.12, gain = 0.18, freq = 900, delay = 0 }) {
-    if (!this.ready || !this.ctx || this.muted) return;
-    const now = this.ctx.currentTime + delay;
-    const length = Math.floor(this.ctx.sampleRate * dur);
-    const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+  noise(dur = 0.12, gain = 0.22, filterFreq = 900) {
+    if (!this.ensure()) return;
+    const rate = this.ctx.sampleRate;
+    const buffer = this.ctx.createBuffer(1, Math.max(1, Math.floor(rate * dur)), rate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+    for (let i = 0; i < data.length; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    }
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = freq;
-    filter.Q.value = 1.1;
-    const env = this.ctx.createGain();
-    env.gain.value = gain;
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(this.master);
-    src.start(now);
+    filter.type = 'lowpass';
+    filter.frequency.value = filterFreq;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(filter).connect(g).connect(this.master);
+    src.start();
   }
 
-  dig(kind) {
-    this.noise({ dur: 0.14, gain: 0.22, freq: kind === 4 ? 2200 : 620 });
-    this.tone({ freq: kind === 4 ? 900 : 180, type: 'square', dur: 0.09, gain: 0.08, slide: -80 });
+  dig(kind = 'loam') {
+    const base = kind === 'bloomstone' ? 220 : kind === 'glowcap' ? 520 : 150;
+    this.noise(0.1, 0.22, 700);
+    this.tone({ freq: base, type: 'triangle', dur: 0.13, gain: 0.16, slide: -60 });
+    if (kind === 'glowcap') {
+      this.tone({ freq: 1040, type: 'sine', dur: 0.28, gain: 0.09, delay: 0.04 });
+    }
   }
 
   place() {
-    this.tone({ freq: 300, type: 'triangle', dur: 0.1, gain: 0.16, slide: 90, filter: 1400 });
-    this.noise({ dur: 0.07, gain: 0.1, freq: 500 });
+    this.noise(0.07, 0.14, 420);
+    this.tone({ freq: 180, type: 'sine', dur: 0.1, gain: 0.13, slide: -40 });
   }
 
   plant() {
-    this.tone({ freq: 523.25, type: 'sine', dur: 0.3, gain: 0.16 });
-    this.tone({ freq: 783.99, type: 'sine', dur: 0.34, gain: 0.12, delay: 0.07 });
+    this.tone({ freq: 523, type: 'sine', dur: 0.18, gain: 0.13 });
+    this.tone({ freq: 784, type: 'sine', dur: 0.3, gain: 0.08, delay: 0.07 });
   }
 
   water() {
-    this.noise({ dur: 0.3, gain: 0.14, freq: 1500 });
-    this.tone({ freq: 700, type: 'sine', dur: 0.24, gain: 0.1, slide: 500 });
+    this.noise(0.28, 0.1, 1800);
+    this.tone({ freq: 900, type: 'sine', dur: 0.22, gain: 0.07, slide: -420 });
   }
 
   grow() {
-    this.tone({ freq: 880, type: 'sine', dur: 0.22, gain: 0.08, slide: 220 });
-    this.tone({ freq: 1320, type: 'triangle', dur: 0.2, gain: 0.05, delay: 0.05 });
+    [659, 880, 1174].forEach((f, i) => {
+      this.tone({ freq: f, type: 'sine', dur: 0.5, gain: 0.06, delay: i * 0.06 });
+    });
+  }
+
+  collect() {
+    this.tone({ freq: 1174, type: 'sine', dur: 0.16, gain: 0.12 });
+    this.tone({ freq: 1568, type: 'sine', dur: 0.3, gain: 0.08, delay: 0.06 });
   }
 
   harvest() {
-    [523.25, 659.25, 783.99].forEach((f, i) => {
-      this.tone({ freq: f, type: 'triangle', dur: 0.28, gain: 0.13, delay: i * 0.06 });
+    this.noise(0.12, 0.16, 900);
+    [392, 523, 659].forEach((f, i) => {
+      this.tone({ freq: f, type: 'triangle', dur: 0.2, gain: 0.09, delay: i * 0.045 });
     });
   }
 
-  pickup() {
-    this.tone({ freq: 1180, type: 'sine', dur: 0.12, gain: 0.1, slide: 300 });
+  deny() {
+    this.tone({ freq: 150, type: 'square', dur: 0.14, gain: 0.06, slide: -30 });
   }
 
-  hurt() {
-    this.tone({ freq: 180, type: 'sawtooth', dur: 0.4, gain: 0.16, slide: -110, filter: 900 });
-    this.noise({ dur: 0.3, gain: 0.14, freq: 300 });
+  jump() {
+    this.tone({ freq: 300, type: 'sine', dur: 0.1, gain: 0.05, slide: 120 });
   }
 
-  bloom() {
-    const notes = [392, 523.25, 659.25, 783.99, 1046.5];
+  fall() {
+    this.tone({ freq: 420, type: 'sawtooth', dur: 0.7, gain: 0.08, slide: -380 });
+  }
+
+  heart() {
+    [523, 659, 784, 1046].forEach((f, i) => {
+      this.tone({ freq: f, type: 'sine', dur: 1.4, gain: 0.09, delay: i * 0.12 });
+    });
+  }
+
+  win() {
+    const notes = [523, 659, 784, 1046, 1318, 1568];
     notes.forEach((f, i) => {
-      this.tone({ freq: f, type: 'triangle', dur: 0.7, gain: 0.14, delay: i * 0.13 });
-      this.tone({ freq: f * 2, type: 'sine', dur: 0.6, gain: 0.06, delay: i * 0.13 + 0.02 });
+      this.tone({ freq: f, type: 'triangle', dur: 0.6, gain: 0.12, delay: i * 0.11 });
+      this.tone({ freq: f / 2, type: 'sine', dur: 0.8, gain: 0.06, delay: i * 0.11 });
     });
   }
 
-  wither() {
-    [330, 277, 220, 165].forEach((f, i) => {
-      this.tone({ freq: f, type: 'sine', dur: 0.9, gain: 0.15, delay: i * 0.16, slide: -40 });
+  lose() {
+    [392, 330, 262, 196].forEach((f, i) => {
+      this.tone({ freq: f, type: 'triangle', dur: 0.8, gain: 0.1, delay: i * 0.18 });
     });
   }
 
-  toggleMute() {
-    this.muted = !this.muted;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
-    return this.muted;
+  startAmbient() {
+    if (this.ambient || !this.ctx) return;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0.035;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 640;
+    const a = this.ctx.createOscillator();
+    const b = this.ctx.createOscillator();
+    const c = this.ctx.createOscillator();
+    a.type = 'sine';
+    b.type = 'sine';
+    c.type = 'triangle';
+    a.frequency.value = 110;
+    b.frequency.value = 164.81;
+    c.frequency.value = 220.3;
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    lfo.frequency.value = 0.07;
+    lfoGain.gain.value = 0.018;
+    lfo.connect(lfoGain).connect(gain.gain);
+    a.connect(filter);
+    b.connect(filter);
+    c.connect(filter);
+    filter.connect(gain).connect(this.master);
+    a.start();
+    b.start();
+    c.start();
+    lfo.start();
+    this.ambient = { gain, nodes: [a, b, c, lfo] };
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.5, this.now, 0.05);
+    }
+  }
+
+  dispose() {
+    if (this.ambient) {
+      for (const node of this.ambient.nodes) {
+        try { node.stop(); } catch { /* already stopped */ }
+      }
+      this.ambient = null;
+    }
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.ready = false;
+    }
   }
 }

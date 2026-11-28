@@ -1,84 +1,137 @@
-// Verdant Drift: tuning, world layout and block ids in one place.
+// Verdant Drift — tunable constants and world layout.
+// Every number that shapes the run lives here so balance can be read at a glance.
 
-/** Fixed default seed so the islands are the same on every load. */
-export const DEFAULT_SEED = 20261128;
+export const SEED_DEFAULT = 8128;
 
-/** Voxel ids. Air is 0 so a falsy lookup means "nothing here". */
-export const B = {
-  AIR: 0,
-  LOAM: 1,
-  MOSSROCK: 2,
-  BLOOMSTONE: 3,
-  GLOWCAP: 4,
-  CLOUDWOOD: 5,
-  LEAFBLOOM: 6,
-  HEARTWOOD: 7,
-  SKYSTONE: 8,
+export const CONFIG = {
+  // Session
+  dayLength: 420,        // 7-minute race against dusk (seconds)
+  lives: 3,
+  sunsporeTotal: 12,     // sunspores seeded across the three islands
+  heartFeed: 8,          // sunspores the Heartseed needs to bloom
+  restartKey: 'r',
+
+  // Movement
+  walkSpeed: 5.2,
+  jumpSpeed: 8.6,
+  gravity: 26,
+  eyeHeight: 1.62,
+  playerRadius: 0.32,
+  playerHeight: 1.8,
+  stepHeight: 0.0,       // no auto-step: jump for ledges, like a block game
+
+  // Interaction
+  reach: 6,
+  placeCooldown: 0.14,
+  breakCooldown: 0.12,
+
+  // Growth
+  growthSeconds: {
+    loam: 24,
+    cloudwood: 34,
+    leafbloom: 27,
+    bloomstone: 30,
+    glowcap: 38,
+  },
+  growthStages: 3,
+  wateredFactor: 0.5,    // dew halves the time that is left
+  dewStart: 2,
+  dewPerGlowcap: 1,
+
+  // Rewards for harvesting a fully grown plant
+  harvest: {
+    loam: { blocks: 3, seedChance: 0.65 },
+    cloudwood: { blocks: 6, seedChance: 0.6 },
+    leafbloom: { blocks: 4, seedChance: 0.5 },
+    bloomstone: { blocks: 3, seedChance: 0.55 },
+    glowcap: { blocks: 2, seedChance: 0.4 },
+  },
+
+  // Starting kit: enough to build the first bridge, not enough to skip farming
+  startInventory: {
+    loam: 20,
+    cloudwood: 36,
+    leafbloom: 10,
+    bloomstone: 6,
+    glowcap: 2,
+  },
+  startSeeds: {
+    loam: 6,
+    cloudwood: 4,
+    leafbloom: 3,
+    bloomstone: 2,
+    glowcap: 1,
+  },
+
+  // Fall / respawn
+  voidY: -22,
+  respawnDelay: 0.9,
 };
 
-/** The eight kinds, in dossier-friendly order, with their display names. */
-export const BLOCK_ORDER = [B.LOAM, B.MOSSROCK, B.BLOOMSTONE, B.GLOWCAP, B.CLOUDWOOD, B.LEAFBLOOM, B.HEARTWOOD, B.SKYSTONE];
-
-export const BLOCK = {
-  [B.LOAM]: { name: 'loam', label: 'Loam', hardness: 1.6, seedbed: true },
-  [B.MOSSROCK]: { name: 'mossrock', label: 'Mossrock', hardness: 2.4 },
-  [B.BLOOMSTONE]: { name: 'bloomstone', label: 'Bloomstone', hardness: 2.0 },
-  [B.GLOWCAP]: { name: 'glowcap crystal', label: 'Glowcap', hardness: 1.2, glow: true },
-  [B.CLOUDWOOD]: { name: 'cloudwood', label: 'Cloudwood', hardness: 1.4 },
-  [B.LEAFBLOOM]: { name: 'leafbloom', label: 'Leafbloom', hardness: 0.7 },
-  [B.HEARTWOOD]: { name: 'heartwood', label: 'Heartwood', hardness: 4.0 },
-  [B.SKYSTONE]: { name: 'skystone', label: 'Skystone', hardness: 2.8 },
-};
-
-/** Floating island chain. rx/rz are the ellipse radii at the rim. */
+// The three floating islands, chained west → east. The gaps are wide enough that
+// a player must grow or place cloudwood to cross; no gap can be jumped.
 export const ISLANDS = [
-  { id: 'camp', cx: 0, cz: 0, rx: 27, rz: 21, top: 24, depth: 12, bump: 2.2, glowcaps: 4, trees: 2 },
-  { id: 'east', cx: 56, cz: 28, rx: 18, rz: 15, top: 28, depth: 9, bump: 1.6, glowcaps: 5, trees: 3 },
-  { id: 'south', cx: -22, cz: 46, rx: 16, rz: 14, top: 22, depth: 9, bump: 1.4, glowcaps: 5, trees: 3 },
+  {
+    id: 0,
+    name: 'Dawnhollow',
+    cx: 0, cy: 10, cz: 0,
+    rx: 22, rz: 18, depth: 14,
+    trees: 6,
+    glowcaps: 5,
+    heart: false,
+  },
+  {
+    id: 1,
+    name: 'Mistrest',
+    cx: 52, cy: 12, cz: 12,
+    rx: 19, rz: 16, depth: 12,
+    trees: 4,
+    glowcaps: 4,
+    heart: false,
+  },
+  {
+    id: 2,
+    name: 'Emberheart',
+    cx: 100, cy: 9, cz: -8,
+    rx: 22, rz: 18, depth: 15,
+    trees: 5,
+    glowcaps: 3,
+    heart: true,
+  },
 ];
 
-export const CHUNK = 16;
-export const WORLD_FLOOR = -8;
-export const WORLD_CEIL = 72;
+export const HOTBAR = ['loam', 'cloudwood', 'leafbloom', 'bloomstone', 'glowcap'];
 
-/** Player feel. */
-export const PLAYER = {
-  width: 0.62,
-  height: 1.78,
-  eye: 1.62,
-  speed: 5.4,
-  friction: 11,
-  jump: 8.6,
-  gravity: 24,
-  reach: 6.5,
-  spawn: { x: 0.5, y: 26.5, z: 12.5, yaw: Math.PI },
+export const PALETTE = {
+  day: {
+    top: 0x6fb7dd,
+    horizon: 0xd6ecdf,
+    fog: 0xc7e6e2,
+    sun: 0xfff2cf,
+    light: 0xffffff,
+    ambient: 0x9fd3c7,
+    cloud: 0xf4fbff,
+  },
+  dusk: {
+    top: 0x2a2450,
+    horizon: 0xf2a06a,
+    fog: 0x6b5b86,
+    sun: 0xffb070,
+    light: 0xffc8a0,
+    ambient: 0x7f7fa8,
+    cloud: 0xe0b6c4,
+  },
+  spore: 0x9bffcf,
+  dew: 0x8fe8ff,
+  heart: 0xff9bd1,
+  ui: {
+    text: '#f3ffe9',
+    gold: '#ffe9a8',
+    green: '#a8ff9e',
+  },
 };
 
-export const LIVES = 3;
-export const DAY_SECONDS = 420; // seven minutes of daylight, then the wither
-export const GROW_SECONDS = 28; // sprout -> sapling -> young tree -> harvest
-export const STAGE_SPLIT = [0.34, 0.68]; // stage boundaries as a fraction of growth
-export const WATER_FACTOR = 0.5; // dew halves the remaining growth time
-export const SUNSPORE_GOAL = 12;
-export const HEART_FEED = 8;
-export const MAX_PLANTS = 64;
+// How quickly the sky descends into dusk (fraction of the day after which it starts).
+export const DUSK_START = 0.55;
 
-/** Hotbar: five kinds the player can place. */
-export const HOTBAR = [B.LOAM, B.CLOUDWOOD, B.MOSSROCK, B.BLOOMSTONE, B.HEARTWOOD];
-
-export const START_KIT = {
-  blocks: { [B.LOAM]: 10, [B.CLOUDWOOD]: 4, [B.MOSSROCK]: 6, [B.BLOOMSTONE]: 2, [B.HEARTWOOD]: 0 },
-  seeds: 3,
-  dew: 0,
-  sunspores: 0,
-  heartseed: 1,
-};
-
-/** Growth yields: what a mature seed-tree gives when cut. */
-export const PLANT_YIELD = { blocks: 3, seeds: 1 };
-
-export const UI = {
-  goalSeed: 'Plant the Heartseed at the heartstone',
-  goalFeed: 'Feed 8 sunspores to the Heartseed',
-  goalBloom: 'The Heart Tree has bloomed',
-};
+export const CAMP = { x: 4, z: 6 };

@@ -1,164 +1,361 @@
-// Procedural pixel-art textures and materials for the eight Verdant Drift block kinds.
-// Nothing is loaded from disk or the network: every tile is painted on a 16x16 canvas
-// from a seeded hash, so the look is identical on every run.
+// Block palette, procedural textures and the instanced voxel renderer.
+// No image files: every texture is painted into a canvas at load time.
 
 import * as THREE from 'three';
-import { B, BLOCK_ORDER } from './config.js';
-import { hash3, mulberry32 } from './random.js';
+import { makeRng } from './random.js';
 
-const TILE = 16;
-
-/** Base palette per block: top, side, and a speckle colour. */
-const PALETTE = {
-  [B.LOAM]: { top: '#5c7f3a', side: '#63482f', speck: '#7d5c3a', rim: '#476327' },
-  [B.MOSSROCK]: { top: '#4d7a5a', side: '#4a5751', speck: '#5f8f6b', rim: '#33493d' },
-  [B.BLOOMSTONE]: { top: '#c06a8f', side: '#8a4a68', speck: '#ffd9e6', rim: '#6b3550' },
-  [B.GLOWCAP]: { top: '#7ef3d8', side: '#2fbfae', speck: '#d9fff6', rim: '#1b7f7c' },
-  [B.CLOUDWOOD]: { top: '#c9b393', side: '#a88c69', speck: '#e7d8bd', rim: '#7d6448' },
-  [B.LEAFBLOOM]: { top: '#86d36a', side: '#5fae57', speck: '#c9f39a', rim: '#3f7f42' },
-  [B.HEARTWOOD]: { top: '#e8a0a8', side: '#a3525f', speck: '#ffe3d0', rim: '#70313d' },
-  [B.SKYSTONE]: { top: '#9aa6bd', side: '#7a869e', speck: '#c3cddd', rim: '#5d687e' },
+export const BLOCK = {
+  AIR: 0,
+  LOAM: 1,
+  MOSSROCK: 2,
+  BLOOMSTONE: 3,
+  GLOWCAP: 4,
+  CLOUDWOOD: 5,
+  LEAFBLOOM: 6,
+  HEARTWOOD: 7,
+  SKYSTONE: 8,
 };
 
-/** A canvas texture painted from a seeded pixel function. */
-function paint(kind, face, seed) {
+export const KINDS = {
+  loam: {
+    id: BLOCK.LOAM, label: 'Loam', block: true,
+    base: '#5f7f3c', top: '#7fae4c', dark: '#3d5528', accent: '#b6d477',
+    emissive: 0x000000, seedChanceOnMine: 0.5, gives: 'loam',
+  },
+  mossrock: {
+    id: BLOCK.MOSSROCK, label: 'Mossrock', block: true,
+    base: '#6d7a70', top: '#7d8f78', dark: '#485349', accent: '#9fb79a',
+    emissive: 0x000000, gives: 'loam',
+  },
+  bloomstone: {
+    id: BLOCK.BLOOMSTONE, label: 'Bloomstone', block: true,
+    base: '#a86f9d', top: '#c08ab0', dark: '#6e4368', accent: '#ffc2ee',
+    emissive: 0x2a0a24, gives: 'bloomstone',
+  },
+  glowcap: {
+    id: BLOCK.GLOWCAP, label: 'Glowcap', block: true,
+    base: '#3f8f86', top: '#66d8c2', dark: '#235c58', accent: '#c8fff2',
+    emissive: 0x1d6b5e, gives: 'glowcap',
+  },
+  cloudwood: {
+    id: BLOCK.CLOUDWOOD, label: 'Cloudwood', block: true,
+    base: '#a8835f', top: '#c09a6f', dark: '#6f5540', accent: '#e5c49a',
+    emissive: 0x000000, gives: 'cloudwood',
+  },
+  leafbloom: {
+    id: BLOCK.LEAFBLOOM, label: 'Leafbloom', block: true,
+    base: '#4f9b58', top: '#6dc46b', dark: '#2f5f36', accent: '#d6ffb0',
+    emissive: 0x081a08, gives: 'leafbloom',
+  },
+  heartwood: {
+    id: BLOCK.HEARTWOOD, label: 'Heartwood', block: true,
+    base: '#c76f9a', top: '#e393b6', dark: '#7d3d5c', accent: '#ffe0ee',
+    emissive: 0x3a0c23, gives: null,
+  },
+  skystone: {
+    id: BLOCK.SKYSTONE, label: 'Skystone', block: true,
+    base: '#5c6f9e', top: '#7689b8', dark: '#39435f', accent: '#b9c8f0',
+    emissive: 0x070d20, gives: null,
+  },
+};
+
+export const KIND_BY_ID = Object.fromEntries(
+  Object.entries(KINDS).map(([name, def]) => [def.id, { name, ...def }]),
+);
+
+function textureCanvas() {
   const canvas = document.createElement('canvas');
-  canvas.width = TILE;
-  canvas.height = TILE;
+  canvas.width = 32;
+  canvas.height = 32;
+  return canvas;
+}
+
+// Paint a 32x32 block face: base tone, per-pixel grain, then a detail pass that
+// gives each kind its own read at a glance.
+function paintTexture(kind, face) {
+  const canvas = textureCanvas();
   const ctx = canvas.getContext('2d');
-  const pal = PALETTE[kind];
-  const rng = mulberry32(seed ^ (kind * 2654435761));
-  ctx.fillStyle = face === 'top' ? pal.top : pal.side;
-  ctx.fillRect(0, 0, TILE, TILE);
+  const rng = makeRng((kind.id * 977 + (face === 'top' ? 13 : face === 'bottom' ? 29 : 47)) >>> 0);
+  const base = face === 'top' ? kind.top : face === 'bottom' ? kind.dark : kind.base;
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 32, 32);
 
-  // Grain: one hash-driven speck per pixel keeps the tile noisy but deterministic.
-  for (let y = 0; y < TILE; y += 1) {
-    for (let x = 0; x < TILE; x += 1) {
-      const n = hash3(x, y, kind * 7 + (face === 'top' ? 1 : 3), seed);
-      if (n > 0.78) {
-        ctx.fillStyle = pal.speck;
-        ctx.globalAlpha = 0.55 + n * 0.35;
-        ctx.fillRect(x, y, 1, 1);
-        ctx.globalAlpha = 1;
-      } else if (n < 0.16) {
-        ctx.fillStyle = pal.rim;
-        ctx.globalAlpha = 0.5;
-        ctx.fillRect(x, y, 1, 1);
-        ctx.globalAlpha = 1;
-      }
-    }
+  for (let i = 0; i < 260; i += 1) {
+    const x = Math.floor(rng.next() * 32);
+    const y = Math.floor(rng.next() * 32);
+    const size = rng.chance(0.55) ? 1 : 2;
+    const shade = rng.float(-0.16, 0.16);
+    ctx.fillStyle = shadeColor(base, shade);
+    ctx.fillRect(x, y, size, size);
   }
 
-  if (kind === B.LOAM) {
-    // Grass blades on top, root flecks on the side.
-    for (let i = 0; i < 10; i += 1) {
-      const x = Math.floor(rng() * TILE);
-      const y = Math.floor(rng() * TILE);
-      ctx.fillStyle = rng() > 0.5 ? '#7fa94a' : '#3f5c26';
-      ctx.fillRect(x, y, 1, face === 'top' ? 2 : 1);
-    }
-  } else if (kind === B.GLOWCAP) {
-    // Crystal facets: bright core with darker shards.
-    ctx.fillStyle = '#eafffb';
-    ctx.fillRect(6, 4, 4, 8);
-    ctx.fillStyle = '#8ef7e2';
-    ctx.fillRect(5, 6, 6, 3);
-    ctx.fillStyle = '#1f8f8c';
-    ctx.fillRect(6, 11, 4, 2);
-  } else if (kind === B.CLOUDWOOD) {
-    // Growth rings on the cut ends, fine vertical grain on the sides.
-    if (face === 'top' || face === 'bottom') {
-      ctx.strokeStyle = '#8d7350';
-      ctx.beginPath();
-      ctx.arc(8, 8, 5.5, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(8, 8, 2.5, 0, Math.PI * 2);
-      ctx.stroke();
-    } else {
-      for (let x = 2; x < TILE; x += 4) {
-        ctx.fillStyle = '#8d7350';
-        ctx.globalAlpha = 0.45;
-        ctx.fillRect(x, 0, 1, TILE);
-        ctx.globalAlpha = 1;
+  switch (kind.id) {
+    case BLOCK.LOAM: {
+      // grass blades on top, flecks of soil on the sides
+      ctx.fillStyle = kind.accent;
+      for (let i = 0; i < 26; i += 1) {
+        const x = rng.int(1, 30);
+        const y = rng.int(1, 30);
+        ctx.fillRect(x, y, 1, rng.int(1, 3));
       }
+      break;
     }
-  } else if (kind === B.HEARTWOOD) {
-    // A softly pulsing heart scar on every face.
-    ctx.fillStyle = '#ffe9e0';
-    ctx.fillRect(7, 5, 2, 2);
-    ctx.fillRect(5, 6, 6, 4);
-    ctx.fillRect(6, 10, 4, 2);
-    ctx.fillStyle = '#7d2f3d';
-    ctx.fillRect(7, 7, 2, 2);
-  } else if (kind === B.BLOOMSTONE) {
-    for (let i = 0; i < 6; i += 1) {
-      ctx.fillStyle = '#ffe0ec';
-      ctx.fillRect(Math.floor(rng() * TILE), Math.floor(rng() * TILE), 2, 1);
+    case BLOCK.MOSSROCK: {
+      ctx.strokeStyle = 'rgba(40, 52, 42, 0.55)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 4; i += 1) {
+        ctx.beginPath();
+        const x = rng.int(2, 30);
+        const y = rng.int(2, 30);
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + rng.int(-8, 8), y + rng.int(-7, 7));
+        ctx.stroke();
+      }
+      break;
     }
-  } else if (kind === B.SKYSTONE) {
-    ctx.strokeStyle = '#5b6579';
-    ctx.globalAlpha = 0.6;
-    ctx.beginPath();
-    ctx.moveTo(2, 11);
-    ctx.lineTo(8, 3);
-    ctx.lineTo(13, 9);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
+    case BLOCK.BLOOMSTONE: {
+      for (let i = 0; i < 5; i += 1) {
+        const x = rng.int(3, 27);
+        const y = rng.int(3, 27);
+        ctx.fillStyle = kind.accent;
+        ctx.fillRect(x, y, 3, 3);
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillRect(x + 1, y + 1, 1, 1);
+      }
+      break;
+    }
+    case BLOCK.GLOWCAP: {
+      const grad = ctx.createRadialGradient(16, 16, 2, 16, 16, 22);
+      grad.addColorStop(0, '#e8fff8');
+      grad.addColorStop(0.45, kind.top);
+      grad.addColorStop(1, kind.dark);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 32, 32);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      for (let i = 0; i < 4; i += 1) {
+        ctx.beginPath();
+        ctx.moveTo(rng.int(6, 26), rng.int(4, 12));
+        ctx.lineTo(rng.int(10, 24), rng.int(18, 28));
+        ctx.lineTo(rng.int(6, 26), rng.int(20, 30));
+        ctx.fill();
+      }
+      break;
+    }
+    case BLOCK.CLOUDWOOD: {
+      ctx.fillStyle = kind.dark;
+      for (let i = 0; i < 6; i += 1) {
+        ctx.fillRect(rng.int(0, 30), 0, 1, 32);
+      }
+      ctx.fillStyle = kind.accent;
+      for (let i = 0; i < 10; i += 1) {
+        ctx.fillRect(rng.int(0, 30), rng.int(0, 31), 2, 1);
+      }
+      break;
+    }
+    case BLOCK.LEAFBLOOM: {
+      ctx.fillStyle = kind.accent;
+      for (let i = 0; i < 14; i += 1) {
+        ctx.fillRect(rng.int(0, 30), rng.int(0, 30), rng.int(1, 3), rng.int(1, 2));
+      }
+      ctx.fillStyle = 'rgba(255, 226, 130, 0.5)';
+      for (let i = 0; i < 3; i += 1) {
+        ctx.fillRect(rng.int(4, 28), rng.int(4, 28), 2, 2);
+      }
+      break;
+    }
+    case BLOCK.HEARTWOOD: {
+      ctx.strokeStyle = kind.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(16, 16, 8, 0.4, 5.2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(16, 16, 4, 2.4, 8.0);
+      ctx.stroke();
+      break;
+    }
+    case BLOCK.SKYSTONE: {
+      ctx.fillStyle = 'rgba(210, 225, 255, 0.75)';
+      for (let i = 0; i < 9; i += 1) {
+        ctx.fillRect(rng.int(1, 30), rng.int(1, 30), 1, 1);
+      }
+      break;
+    }
+    default:
+      break;
   }
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  return texture;
+  // soft inner rim for a hand-cut voxel edge
+  ctx.strokeStyle = 'rgba(20, 26, 18, 0.18)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, 31, 31);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestMipmapNearestFilter;
+  tex.generateMipmaps = true;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
-/**
- * Build one material per block kind, plus the shared overlay materials.
- * Faces of a kind share their texture but top gets its own tile.
- */
-export function createBlockMaterials(seed) {
-  const materials = {};
-  for (const kind of BLOCK_ORDER) {
-    const top = paint(kind, 'top', seed);
-    const side = paint(kind, 'side', seed);
-    const glow = kind === B.GLOWCAP || kind === B.HEARTWOOD || kind === B.BLOOMSTONE;
-    materials[kind] = new THREE.MeshLambertMaterial({
-      map: side,
-      vertexColors: true,
-      emissive: glow ? new THREE.Color(PALETTE[kind].side).multiplyScalar(0.35) : 0x000000,
+function shadeColor(hex, amount) {
+  const c = new THREE.Color(hex);
+  c.offsetHSL(0, 0, amount);
+  return `#${c.getHexString()}`;
+}
+
+const materialCache = new Map();
+
+function blockMaterials(kind) {
+  if (materialCache.has(kind.id)) return materialCache.get(kind.id);
+  const side = paintTexture(kind, 'side');
+  const top = paintTexture(kind, 'top');
+  const bottom = paintTexture(kind, 'bottom');
+  const make = (map) => new THREE.MeshLambertMaterial({
+    map,
+    emissive: kind.emissive,
+    emissiveIntensity: kind.emissive ? 1 : 0,
+  });
+  const mats = [make(side), make(side), make(top), make(bottom), make(side), make(side)];
+  materialCache.set(kind.id, mats);
+  return mats;
+}
+
+const geometry = new THREE.BoxGeometry(1, 1, 1);
+const dummy = new THREE.Object3D();
+const tint = new THREE.Color();
+
+// Renders the voxel map as one InstancedMesh per block kind, showing only blocks
+// that touch air (surface culling keeps a 3-island world cheap to draw).
+export class VoxelRenderer {
+  constructor(scene) {
+    this.scene = scene;
+    this.group = new THREE.Group();
+    this.group.name = 'voxels';
+    scene.add(this.group);
+    this.meshes = new Map();
+    this.sporeGroup = new THREE.Group();
+    this.sporeGroup.name = 'sunspores';
+    scene.add(this.sporeGroup);
+    this.sporeMeshes = new Map();
+    this.sporeMaterial = new THREE.MeshBasicMaterial({
+      color: 0xa9ffe0, transparent: true, opacity: 0.95,
     });
-    materials[kind].userData.topMap = top;
-    materials[kind].userData.sideMap = side;
+    this.sporeCoreMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.highlight = this.makeHighlight();
+    scene.add(this.highlight);
+    this.dirty = true;
   }
-  return materials;
-}
 
-/** A vertex colour per face direction: cheap ambient occlusion baked into geometry. */
-export const FACE_SHADE = {
-  top: 1.0,
-  bottom: 0.52,
-  north: 0.82,
-  south: 0.74,
-  east: 0.88,
-  west: 0.68,
-};
+  makeHighlight() {
+    const geo = new THREE.BoxGeometry(1.006, 1.006, 1.006);
+    const edges = new THREE.EdgesGeometry(geo);
+    const line = new THREE.LineSegments(
+      edges,
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 }),
+    );
+    line.visible = false;
+    line.name = 'block-highlight';
+    return line;
+  }
 
-/** Colour a particle burst should use for a broken block. */
-export function blockColor(kind) {
-  const pal = PALETTE[kind] ?? PALETTE[B.LOAM];
-  return new THREE.Color(pal.speck);
-}
+  markDirty() {
+    this.dirty = true;
+  }
 
-/** A flat material for growth-stage meshes (sprout, sapling, young tree). */
-export function createGrowthMaterials() {
-  return {
-    stem: new THREE.MeshLambertMaterial({ color: '#8a6a44', flatShading: true }),
-    leaf: new THREE.MeshLambertMaterial({ color: '#7ad06a', flatShading: true, emissive: new THREE.Color('#204a1c') }),
-    bud: new THREE.MeshLambertMaterial({ color: '#c9f39a', flatShading: true, emissive: new THREE.Color('#315c22') }),
-  };
+  rebuild(world) {
+    for (const mesh of this.meshes.values()) {
+      this.group.remove(mesh);
+      mesh.dispose();
+    }
+    this.meshes.clear();
+
+    const buckets = new Map();
+    world.forEachSurface((x, y, z, id) => {
+      let list = buckets.get(id);
+      if (!list) {
+        list = [];
+        buckets.set(id, list);
+      }
+      list.push([x, y, z]);
+    });
+
+    for (const [id, keys] of buckets) {
+      const kind = KIND_BY_ID[id];
+      if (!kind || !kind.block) continue;
+      const mesh = new THREE.InstancedMesh(geometry, blockMaterials(kind), keys.length);
+      mesh.name = `blocks-${kind.name}`;
+      mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+      mesh.receiveShadow = false;
+      let i = 0;
+      for (const [x, y, z] of keys) {
+        dummy.position.set(x, y, z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        // tiny tonal variation so flat faces still read as carved stone
+        const n = ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) >>> 0;
+        const shade = 0.9 + ((n % 1000) / 1000) * 0.2;
+        tint.setRGB(shade, shade, shade);
+        mesh.setColorAt(i, tint);
+        i += 1;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      this.group.add(mesh);
+      this.meshes.set(id, mesh);
+    }
+    this.dirty = false;
+  }
+
+  // Floating sunspore crystals: octahedra bobbing above their glowcap.
+  syncSpores(world, time) {
+    const active = world.sunspores;
+    for (const [key, mesh] of [...this.sporeMeshes]) {
+      if (!active.has(key)) {
+        this.sporeGroup.remove(mesh);
+        this.sporeMeshes.delete(key);
+      }
+    }
+    for (const key of active) {
+      if (this.sporeMeshes.has(key)) continue;
+      const [x, y, z] = key.split(',').map(Number);
+      const holder = new THREE.Group();
+      const outer = new THREE.Mesh(new THREE.OctahedronGeometry(0.34), this.sporeMaterial);
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.15), this.sporeCoreMaterial);
+      holder.add(outer, core);
+      holder.position.set(x, y + 1.15, z);
+      holder.userData.baseY = y + 1.15;
+      holder.userData.phase = (x * 0.7 + z * 1.3) % Math.PI;
+      this.sporeGroup.add(holder);
+      this.sporeMeshes.set(key, holder);
+    }
+    for (const mesh of this.sporeMeshes.values()) {
+      const t = time * 1.6 + mesh.userData.phase;
+      mesh.position.y = mesh.userData.baseY + Math.sin(t) * 0.18;
+      mesh.rotation.y = t * 0.7;
+      mesh.rotation.x = Math.sin(t * 0.5) * 0.2;
+    }
+  }
+
+  setHighlight(hit) {
+    if (!hit || !hit.block) {
+      this.highlight.visible = false;
+      return;
+    }
+    this.highlight.visible = true;
+    this.highlight.position.set(hit.x, hit.y, hit.z);
+  }
+
+  dispose() {
+    for (const mesh of this.meshes.values()) {
+      this.group.remove(mesh);
+      mesh.dispose();
+    }
+    this.meshes.clear();
+    this.scene.remove(this.group);
+    this.scene.remove(this.sporeGroup);
+    this.scene.remove(this.highlight);
+  }
 }

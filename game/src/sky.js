@@ -1,168 +1,200 @@
-// The sky over Verdant Drift: a gradient dome, a low sun, clouds drifting through
-// the void below the islands and stars that fade in as dusk takes the light.
+// Sky dome, sun, drifting under-clouds and the fade into dusk.
+// The day cycle is driven by the dusk progress the game timer reports.
 
 import * as THREE from 'three';
-import { mulberry32 } from './random.js';
+import { PALETTE, DUSK_START } from './config.js';
 
-const DAY = {
-  top: new THREE.Color('#8fd0f2'),
-  bottom: new THREE.Color('#dff3ea'),
-  fog: new THREE.Color('#cfe9e4'),
-  sun: new THREE.Color('#fff4d2'),
-  hemisphere: new THREE.Color('#cfe9ff'),
-};
+const vertexShader = `
+  varying vec3 vWorld;
+  void main() {
+    vWorld = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
 
-const DUSK = {
-  top: new THREE.Color('#3d3566'),
-  bottom: new THREE.Color('#c9744f'),
-  fog: new THREE.Color('#a4766a'),
-  sun: new THREE.Color('#ff9a63'),
-  hemisphere: new THREE.Color('#8d6b8f'),
-};
+const fragmentShader = `
+  uniform vec3 topColor;
+  uniform vec3 horizonColor;
+  uniform vec3 voidColor;
+  varying vec3 vWorld;
+  void main() {
+    vec3 dir = normalize(vWorld);
+    float h = dir.y;
+    vec3 sky = mix(horizonColor, topColor, smoothstep(-0.02, 0.7, h));
+    sky = mix(voidColor, sky, smoothstep(-0.5, -0.04, h));
+    gl_FragColor = vec4(sky, 1.0);
+  }
+`;
 
 export class Sky {
-  constructor(scene, seed) {
+  constructor(scene) {
     this.scene = scene;
-    this.seed = seed >>> 0;
     this.dusk = 0;
     this.time = 0;
+
     this.uniforms = {
-      topColor: { value: DAY.top.clone() },
-      bottomColor: { value: DAY.bottom.clone() },
-      offset: { value: 18 },
-      exponent: { value: 0.85 },
+      topColor: { value: new THREE.Color(PALETTE.day.top) },
+      horizonColor: { value: new THREE.Color(PALETTE.day.horizon) },
+      voidColor: { value: new THREE.Color(0x1a2330) },
     };
 
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(420, 24, 16),
       new THREE.ShaderMaterial({
         uniforms: this.uniforms,
+        vertexShader,
+        fragmentShader,
         side: THREE.BackSide,
         depthWrite: false,
-        vertexShader: `
-          varying vec3 vWorld;
-          void main() {
-            vWorld = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 topColor;
-          uniform vec3 bottomColor;
-          uniform float offset;
-          uniform float exponent;
-          varying vec3 vWorld;
-          void main() {
-            float h = normalize(vWorld + vec3(0.0, offset, 0.0)).y;
-            float f = pow(max(h, 0.0), exponent);
-            gl_FragColor = vec4(mix(bottomColor, topColor, f), 1.0);
-          }
-        `,
+        fog: false,
       }),
     );
+    dome.name = 'sky-dome';
     dome.frustumCulled = false;
+    this.scene.add(dome);
     this.dome = dome;
-    scene.add(dome);
 
-    // Sun: a glowing disc that sinks toward the horizon as dusk comes.
+    this.scene.fog = new THREE.Fog(PALETTE.day.fog, 55, 210);
+
+    this.hemi = new THREE.HemisphereLight(PALETTE.day.ambient, 0x2b3a33, 0.9);
+    this.scene.add(this.hemi);
+
+    this.sunLight = new THREE.DirectionalLight(PALETTE.day.light, 1.35);
+    this.sunLight.position.set(40, 70, 20);
+    this.scene.add(this.sunLight);
+
     this.sun = new THREE.Mesh(
-      new THREE.SphereGeometry(16, 16, 12),
-      new THREE.MeshBasicMaterial({ color: DAY.sun.clone(), fog: false }),
+      new THREE.SphereGeometry(9, 16, 12),
+      new THREE.MeshBasicMaterial({ color: PALETTE.day.sun, fog: false }),
     );
-    this.sun.position.set(-150, 120, -210);
-    scene.add(this.sun);
+    this.sun.name = 'sun';
+    this.scene.add(this.sun);
 
-    this.light = new THREE.DirectionalLight(0xfff2d6, 2.0);
-    this.light.position.set(-60, 90, -40);
-    scene.add(this.light);
-    this.hemisphere = new THREE.HemisphereLight(DAY.hemisphere, 0x3d4a34, 1.15);
-    scene.add(this.hemisphere);
-    scene.fog = new THREE.Fog(DAY.fog.clone(), 70, 330);
+    this.moon = new THREE.Mesh(
+      new THREE.SphereGeometry(5, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xdfe8ff, fog: false, transparent: true, opacity: 0 }),
+    );
+    this.scene.add(this.moon);
 
-    this.buildClouds();
-    this.buildStars();
+    this.clouds = this.makeClouds();
+    this.stars = this.makeStars();
   }
 
-  buildClouds() {
-    const rng = mulberry32(this.seed ^ 0x5f3759df);
-    this.clouds = new THREE.Group();
-    this.clouds.name = 'void-clouds';
-    const material = new THREE.MeshLambertMaterial({ color: '#f4fbff', flatShading: true });
-    for (let i = 0; i < 26; i += 1) {
-      const cloud = new THREE.Group();
-      const puffs = 3 + Math.floor(rng() * 4);
-      for (let p = 0; p < puffs; p += 1) {
-        const w = 8 + rng() * 22;
-        const h = 2 + rng() * 3;
-        const d = 6 + rng() * 16;
-        const puff = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-        puff.position.set((rng() - 0.5) * 22, (rng() - 0.5) * 3, (rng() - 0.5) * 18);
-        cloud.add(puff);
-      }
+  makeClouds() {
+    const rng = (() => {
+      let a = 20260101;
+      return () => {
+        a = (a * 1664525 + 1013904223) >>> 0;
+        return a / 4294967296;
+      };
+    })();
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const mat = new THREE.MeshLambertMaterial({
+      color: PALETTE.day.cloud,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const count = 110;
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.name = 'underclouds';
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < count; i += 1) {
       const angle = rng() * Math.PI * 2;
-      const radius = 30 + rng() * 190;
-      cloud.position.set(Math.cos(angle) * radius, -16 - rng() * 26, Math.sin(angle) * radius);
-      cloud.userData.speed = 0.6 + rng() * 1.2;
-      this.clouds.add(cloud);
+      const radius = 20 + rng() * 150;
+      dummy.position.set(
+        Math.cos(angle) * radius,
+        -14 - rng() * 26,
+        Math.sin(angle) * radius,
+      );
+      dummy.scale.set(6 + rng() * 12, 0.6 + rng() * 1.2, 4 + rng() * 9);
+      dummy.rotation.y = rng() * Math.PI;
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
     }
-    this.scene.add(this.clouds);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    this.cloudMaterial = mat;
+    return mesh;
   }
 
-  buildStars() {
-    const rng = mulberry32(this.seed ^ 0x1234567);
-    const positions = [];
-    for (let i = 0; i < 340; i += 1) {
+  makeStars() {
+    const rng = (() => {
+      let a = 77123;
+      return () => {
+        a = (a * 1103515245 + 12345) >>> 0;
+        return a / 4294967296;
+      };
+    })();
+    const count = 320;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
       const theta = rng() * Math.PI * 2;
-      const phi = Math.acos(0.05 + rng() * 0.95);
-      const r = 380;
-      positions.push(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
+      const y = 0.15 + rng() * 0.85;
+      const r = Math.sqrt(1 - y * y);
+      positions[i * 3] = Math.cos(theta) * r * 360;
+      positions[i * 3 + 1] = y * 360;
+      positions[i * 3 + 2] = Math.sin(theta) * r * 360;
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    this.starMaterial = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 2.6,
-      sizeAttenuation: false,
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xf4f7ff,
+      size: 1.7,
+      sizeAttenuation: true,
       transparent: true,
       opacity: 0,
-      depthWrite: false,
       fog: false,
+      depthWrite: false,
     });
-    this.stars = new THREE.Points(geometry, this.starMaterial);
-    this.stars.frustumCulled = false;
-    this.scene.add(this.stars);
+    const points = new THREE.Points(geo, mat);
+    points.name = 'stars';
+    this.scene.add(points);
+    this.starMaterial = mat;
+    return points;
   }
 
-  /** dusk: 0 at noon, 1 when the wither arrives. */
-  update(dt, dusk) {
-    this.time += dt;
-    this.dusk = Math.max(0, Math.min(1, dusk));
-    const t = this.dusk;
-    this.uniforms.topColor.value.copy(DAY.top).lerp(DUSK.top, t);
-    this.uniforms.bottomColor.value.copy(DAY.bottom).lerp(DUSK.bottom, t);
-    this.scene.fog.color.copy(DAY.fog).lerp(DUSK.fog, t);
+  update(progress, time) {
+    this.time = time;
+    const target = Math.max(0, Math.min(1, (progress - DUSK_START) / (1 - DUSK_START)));
+    this.dusk += (target - this.dusk) * Math.min(1, 1.6 * 0.016);
+    const d = this.dusk;
 
-    this.sun.material.color.copy(DAY.sun).lerp(DUSK.sun, t);
-    this.sun.position.set(-150 + t * 40, 120 - t * 92, -210 + t * 60);
+    const dayTop = new THREE.Color(PALETTE.day.top);
+    const duskTop = new THREE.Color(PALETTE.dusk.top);
+    const dayHorizon = new THREE.Color(PALETTE.day.horizon);
+    const duskHorizon = new THREE.Color(PALETTE.dusk.horizon);
 
-    this.light.color.copy(DAY.sun).lerp(DUSK.sun, t);
-    this.light.intensity = 2.0 - t * 1.2;
-    this.light.position.set(-60 + t * 70, 90 - t * 70, -40 + t * 40);
-    this.hemisphere.color.copy(DAY.hemisphere).lerp(DUSK.hemisphere, t);
-    this.hemisphere.intensity = 1.15 - t * 0.45;
+    this.uniforms.topColor.value.copy(dayTop).lerp(duskTop, d);
+    this.uniforms.horizonColor.value.copy(dayHorizon).lerp(duskHorizon, d);
+    this.uniforms.voidColor.value.setRGB(0.1, 0.14, 0.19).lerp(new THREE.Color(0x1a1030), d);
 
-    this.starMaterial.opacity = Math.max(0, (t - 0.45) / 0.55) * 0.95;
+    this.scene.fog.color.set(PALETTE.day.fog).lerp(new THREE.Color(PALETTE.dusk.fog), d);
+    this.sunLight.color.set(PALETTE.day.light).lerp(new THREE.Color(PALETTE.dusk.light), d);
+    this.sunLight.intensity = 1.35 - d * 0.85;
+    this.hemi.color.set(PALETTE.day.ambient).lerp(new THREE.Color(PALETTE.dusk.ambient), d);
+    this.hemi.intensity = 0.9 - d * 0.4;
 
-    for (const cloud of this.clouds.children) {
-      cloud.position.x += cloud.userData.speed * dt;
-      if (cloud.position.x > 230) cloud.position.x = -230;
-    }
-    this.dome.position.set(0, 40, 0);
-    this.stars.position.set(0, 40, 0);
-  }
+    const angle = Math.PI * (0.18 + d * 0.26);
+    const distance = 300;
+    this.sun.position.set(
+      Math.cos(angle) * distance,
+      Math.sin(angle) * distance * 0.72,
+      -140 + d * 40,
+    );
+    this.sun.material.color.set(PALETTE.day.sun).lerp(new THREE.Color(PALETTE.dusk.sun), d);
+    this.sun.scale.setScalar(1 + d * 0.28);
+    this.sunLight.position.copy(this.sun.position).multiplyScalar(0.3);
 
-  /** Colour the HUD clock bar uses for the dusk gradient. */
-  static duskTint(t) {
-    return `linear-gradient(90deg, #f6d78a 0%, #f0a35f ${Math.round((1 - t) * 60 + 20)}%, #c96a5a 100%)`;
+    this.moon.position.set(-this.sun.position.x, this.sun.position.y * 0.8 + 30, this.sun.position.z);
+    this.moon.material.opacity = Math.max(0, d * 1.3 - 0.2);
+    this.moon.visible = this.moon.material.opacity > 0.01;
+
+    this.starMaterial.opacity = Math.max(0, d - 0.45) * 0.9;
+    this.cloudMaterial.color.set(PALETTE.day.cloud).lerp(new THREE.Color(PALETTE.dusk.cloud), d);
+    this.clouds.rotation.y = time * 0.004;
+    this.clouds.position.y = Math.sin(time * 0.05) * 1.2;
+
+    this.dome.position.y = 0;
   }
 }

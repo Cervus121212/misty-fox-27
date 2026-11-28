@@ -1,155 +1,212 @@
-// HUD and screens for Verdant Drift: sunspores, seeds, dew, lives, the dusk bar,
-// the objective line, the hotbar, and the title, pause and end overlays.
+// HUD and overlay screens. The DOM lives in index.html; this module owns every
+// read-out: sunspores, hearts, dusk bar, hotbar, toasts and end screens.
 
-import { B, BLOCK, HOTBAR, SUNSPORE_GOAL, UI as TEXT } from './config.js';
+import { HOTBAR, CONFIG } from './config.js';
 
-export class UI {
+const KIND_META = {
+  loam: { color: '#7fae4c', label: 'Loam' },
+  cloudwood: { color: '#c09a6f', label: 'Cloudwood' },
+  leafbloom: { color: '#6dc46b', label: 'Leafbloom' },
+  bloomstone: { color: '#c08ab0', label: 'Bloomstone' },
+  glowcap: { color: '#66d8c2', label: 'Glowcap' },
+};
+
+export class GameUI {
   constructor() {
+    const $ = (id) => document.getElementById(id);
     this.el = {
-      hud: document.getElementById('hud'),
-      title: document.getElementById('title'),
-      pause: document.getElementById('pause'),
-      end: document.getElementById('end'),
-      goal: document.getElementById('goal'),
-      sunspores: document.getElementById('sunspores'),
-      seeds: document.getElementById('seeds'),
-      dew: document.getElementById('dew'),
-      plants: document.getElementById('plants'),
-      hearts: document.getElementById('hearts'),
-      duskFill: document.getElementById('dusk-fill'),
-      duskLabel: document.getElementById('dusk-label'),
-      hotbar: document.getElementById('hotbar'),
-      toast: document.getElementById('toast'),
-      heartsBig: null,
-      endTitle: document.getElementById('end-title'),
-      endBody: document.getElementById('end-body'),
-      endStats: document.getElementById('end-stats'),
-      seedLabel: document.getElementById('seed-label'),
-      startButton: document.getElementById('start-button'),
-      pauseButton: document.getElementById('pause-button'),
-      resumeButton: document.getElementById('resume-button'),
-      restartButton: document.getElementById('restart-button'),
-      endRestart: document.getElementById('end-restart'),
+      hud: $('hud'),
+      spores: $('spore-count'),
+      sporeMeter: $('spore-meter'),
+      hearts: $('lives'),
+      timerFill: $('timer-fill'),
+      timerLabel: $('timer-label'),
+      goal: $('goal-line'),
+      heartLine: $('heart-line'),
+      hotbar: $('hotbar'),
+      toast: $('toast'),
+      hint: $('hint'),
+      crosshair: $('crosshair'),
+      title: $('title-screen'),
+      startBtn: $('start-btn'),
+      pause: $('pause-screen'),
+      resumeBtn: $('resume-btn'),
+      win: $('win-screen'),
+      winStats: $('win-stats'),
+      winRestart: $('win-restart'),
+      wither: $('wither-screen'),
+      witherReason: $('wither-reason'),
+      witherStats: $('wither-stats'),
+      witherRestart: $('wither-restart'),
+      vignette: $('dusk-vignette'),
+      selected: $('selected-kind'),
+      dew: $('dew-count'),
+      loading: $('loading'),
+      pauseBtn: $('pause-btn'),
+      muteBtn: $('mute-btn'),
     };
-    this.toastTimer = 0;
     this.slots = [];
+    this.toastTimer = null;
+    this.toastHideAt = 0;
     this.buildHotbar();
-    this.tick = 0;
+    this.setDew(CONFIG.dewStart);
   }
 
   buildHotbar() {
+    if (!this.el.hotbar) return;
     this.el.hotbar.innerHTML = '';
-    HOTBAR.forEach((kind, index) => {
+    HOTBAR.forEach((kind, i) => {
       const slot = document.createElement('div');
       slot.className = 'slot';
+      slot.dataset.kind = kind;
       slot.innerHTML = `
-        <span class="slot-key">${index + 1}</span>
-        <span class="slot-swatch" data-kind="${BLOCK[kind].name}"></span>
-        <span class="slot-name">${BLOCK[kind].label}</span>
-        <span class="slot-count">0</span>`;
+        <span class="slot-key">${i + 1}</span>
+        <span class="slot-icon" style="--block-color:${KIND_META[kind].color}"></span>
+        <span class="slot-name">${KIND_META[kind].label}</span>
+        <span class="slot-count">0</span>
+        <span class="slot-seed">0 seeds</span>
+      `;
       this.el.hotbar.appendChild(slot);
-      this.slots.push({ root: slot, count: slot.querySelector('.slot-count') });
+      this.slots.push(slot);
     });
   }
 
-  showTitle() {
-    this.el.title.classList.remove('hidden');
-    this.el.pause.classList.add('hidden');
-    this.el.end.classList.add('hidden');
-    this.el.hud.classList.add('hidden');
+  setSpores(count, total = CONFIG.sunsporeTotal) {
+    if (this.el.spores) this.el.spores.textContent = `${count} / ${total}`;
+    if (this.el.sporeMeter) this.el.sporeMeter.style.width = `${Math.min(100, (count / total) * 100)}%`;
   }
 
-  hideTitle() {
-    this.el.title.classList.add('hidden');
-    this.el.hud.classList.remove('hidden');
+  setLives(lives) {
+    if (!this.el.hearts) return;
+    const hearts = [];
+    for (let i = 0; i < CONFIG.lives; i += 1) {
+      hearts.push(`<span class="heart ${i < lives ? 'full' : 'empty'}">${i < lives ? '♥' : '♡'}</span>`);
+    }
+    this.el.hearts.innerHTML = hearts.join('');
   }
 
-  showPause() {
-    this.el.pause.classList.remove('hidden');
-  }
-
-  hidePause() {
-    this.el.pause.classList.add('hidden');
-  }
-
-  showEnd(kind, stats) {
-    this.el.end.classList.remove('hidden');
-    this.el.hud.classList.add('hidden');
-    const win = kind === 'win';
-    this.el.endTitle.textContent = win ? 'THE HEART TREE BLOOMS' : 'THE ISLANDS WITHER';
-    this.el.endTitle.dataset.kind = win ? 'win' : 'lose';
-    this.el.endBody.textContent = win
-      ? 'Roots thread the sky and the dusk rolls back. Verdant Drift is yours to garden.'
-      : stats.reason === 'dusk'
-        ? 'Dusk arrived before the Heartseed could be fed. The islands go quiet and grey.'
-        : 'You fell from the islands one time too many. The void keeps what it catches.';
-    this.el.endStats.innerHTML = `
-      <div><span>Sunspores</span><b>${stats.sunspores}/${SUNSPORE_GOAL}</b></div>
-      <div><span>Seeds grown</span><b>${stats.planted}</b></div>
-      <div><span>Seedbeds watered</span><b>${stats.watered}</b></div>
-      <div><span>Blocks mined</span><b>${stats.mined}</b></div>
-      <div><span>Blocks placed</span><b>${stats.placed}</b></div>
-      <div><span>Time at the end</span><b>${stats.time}</b></div>`;
-    this.el.endRestart.textContent = 'Press R to grow again';
-  }
-
-  hideEnd() {
-    this.el.end.classList.add('hidden');
-  }
-
-  setSeed(seed) {
-    if (this.el.seedLabel) this.el.seedLabel.textContent = `world seed ${seed}`;
-  }
-
-  update(state, dt) {
-    this.tick += dt;
-    this.el.sunspores.innerHTML = `<b>${state.sunspores}</b><span>/${SUNSPORE_GOAL}</span>`;
-    this.el.seeds.textContent = String(state.seeds);
-    this.el.dew.textContent = String(state.dew);
-    this.el.plants.textContent = String(state.plants);
-    this.el.hearts.innerHTML = [0, 1, 2]
-      .map((i) => `<span class="heart ${i < state.lives ? '' : 'gone'}">&#9829;</span>`)
-      .join('');
-    const remaining = Math.max(0, state.timeLeft);
-    const minutes = Math.floor(remaining / 60);
-    const seconds = Math.floor(remaining % 60);
-    this.el.duskLabel.textContent = `Dusk in ${minutes}:${String(seconds).padStart(2, '0')}`;
-    this.el.duskFill.style.width = `${Math.max(0, Math.min(100, (remaining / state.dayLength) * 100))}%`;
-    this.el.duskFill.dataset.low = remaining < 90 ? 'true' : 'false';
-
-    const goal = state.heartBloomed
-      ? TEXT.goalBloom
-      : state.heartPlanted
-        ? `${TEXT.goalFeed} (${state.heartFed}/${state.feedNeed})`
-        : TEXT.goalSeed;
-    if (this.el.goal.textContent !== goal) this.el.goal.textContent = goal;
-
-    HOTBAR.forEach((kind, index) => {
-      const slot = this.slots[index];
-      const count = kind === B.HEARTWOOD ? state.heartseed : state.inventory[kind] ?? 0;
-      slot.count.textContent = String(count);
-      slot.root.classList.toggle('selected', index === state.selected);
-      slot.root.classList.toggle('empty', count <= 0);
-    });
-
-    if (this.toastTimer > 0) {
-      this.toastTimer -= dt;
-      if (this.toastTimer <= 0) this.el.toast.classList.remove('show');
+  setTimer(remaining, total) {
+    const clamped = Math.max(0, remaining);
+    const pct = Math.max(0, Math.min(1, clamped / total));
+    if (this.el.timerFill) {
+      this.el.timerFill.style.width = `${pct * 100}%`;
+      this.el.timerFill.classList.toggle('low', pct < 0.25);
+    }
+    if (this.el.timerLabel) {
+      const m = Math.floor(clamped / 60);
+      const s = Math.floor(clamped % 60).toString().padStart(2, '0');
+      this.el.timerLabel.textContent = `dusk in ${m}:${s}`;
     }
   }
 
-  toast(message, duration = 2.6) {
-    this.el.toast.textContent = message;
-    this.el.toast.classList.add('show');
-    this.toastTimer = duration;
+  setDusk(progress) {
+    if (this.el.vignette) {
+      const intensity = Math.max(0, Math.min(1, (progress - 0.5) / 0.5));
+      this.el.vignette.style.opacity = (intensity * 0.5).toFixed(3);
+    }
   }
 
-  /** Red flash when a life is lost. */
-  flash() {
-    document.body.classList.remove('flash');
-    // Restart the CSS animation.
-    void document.body.offsetWidth;
-    document.body.classList.add('flash');
-    setTimeout(() => document.body.classList.remove('flash'), 420);
+  setHeart(planted, fed) {
+    if (!this.el.heartLine) return;
+    if (!planted) {
+      this.el.heartLine.textContent = 'Heart Tree: seed not planted';
+      this.el.heartLine.classList.remove('blooming');
+    } else {
+      this.el.heartLine.textContent = `Heart Tree: ${Math.min(fed, CONFIG.heartFeed)} / ${CONFIG.heartFeed} sunspores`;
+      this.el.heartLine.classList.toggle('blooming', fed >= CONFIG.heartFeed);
+    }
+  }
+
+  setHotbar(selected, inventory, seeds) {
+    this.slots.forEach((slot, i) => {
+      const kind = HOTBAR[i];
+      slot.classList.toggle('selected', i === selected);
+      const count = slot.querySelector('.slot-count');
+      const seed = slot.querySelector('.slot-seed');
+      if (count) count.textContent = String(inventory[kind] ?? 0);
+      if (seed) seed.textContent = `${seeds[kind] ?? 0} seeds`;
+    });
+    if (this.el.selected) this.el.selected.textContent = KIND_META[HOTBAR[selected]].label;
+  }
+
+  setGoal(text) {
+    if (this.el.goal) this.el.goal.textContent = text;
+  }
+
+  setDew(dew) {
+    if (this.el.dew) this.el.dew.textContent = String(dew);
+  }
+
+  toast(text, duration = 2600) {
+    if (!this.el.toast) return;
+    this.el.toast.textContent = text;
+    this.el.toast.classList.add('show');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.el.toast.classList.remove('show');
+    }, duration);
+  }
+
+  hint(text) {
+    if (!this.el.hint) return;
+    if (this.el.hint.textContent === text) return;
+    this.el.hint.textContent = text || '';
+    this.el.hint.classList.toggle('show', Boolean(text));
+  }
+
+  hideAll() {
+    for (const key of ['title', 'pause', 'win', 'wither']) {
+      this.el[key]?.classList.add('hidden');
+      this.el[key]?.classList.remove('visible');
+    }
+  }
+
+  showTitle() {
+    this.hideAll();
+    this.el.title?.classList.remove('hidden');
+    this.el.title?.classList.add('visible');
+    this.el.hud?.classList.add('hidden');
+    this.el.hotbar?.classList.add('hidden');
+  }
+
+  showPlaying() {
+    this.hideAll();
+    this.el.hud?.classList.remove('hidden');
+    this.el.hotbar?.classList.remove('hidden');
+    this.el.title?.classList.add('hidden');
+  }
+
+  showPause() {
+    this.el.pause?.classList.remove('hidden');
+    this.el.pause?.classList.add('visible');
+  }
+
+  hidePause() {
+    this.el.pause?.classList.add('hidden');
+    this.el.pause?.classList.remove('visible');
+  }
+
+  showWin(stats) {
+    this.hideAll();
+    this.el.win?.classList.remove('hidden');
+    this.el.win?.classList.add('visible');
+    if (this.el.winStats) this.el.winStats.innerHTML = stats;
+    this.el.hotbar?.classList.add('hidden');
+  }
+
+  showWither(reason, stats) {
+    this.hideAll();
+    this.el.wither?.classList.remove('hidden');
+    this.el.wither?.classList.add('visible');
+    if (this.el.witherReason) this.el.witherReason.textContent = reason;
+    if (this.el.witherStats) this.el.witherStats.innerHTML = stats;
+    this.el.hotbar?.classList.add('hidden');
+  }
+
+  setLoading(done) {
+    if (!this.el.loading) return;
+    this.el.loading.classList.toggle('hidden', done);
   }
 }
+
+export { KIND_META };
