@@ -1,42 +1,78 @@
-// A working make-minecraft-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Pocket Quarry, a
-// plain 2D canvas block sandbox: dig down through the ground, place blocks and bring up six gems, with
-// one plain twist (sand falls when nothing holds it up), a title screen, a gem count and a clock, lava
-// to lose in and a restart, flat colours and no sound. Build your own voxel sandbox with a twist (2D or
-// 3D, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// Verdant Drift — hand-in program (Node 22+, standard library only).
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// Copies the playable static game and its screenshot set into the output folder,
+// checks them against the scorer's caps before handing anything over, then writes
+// /output/dossier.json with the vendored make.fun dossier library. No build step:
+// the browser loads game/index.html and its ES modules directly.
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildDossier } from "./vendor/makefun-game.ts";
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+const here = fileURLToPath(new URL(".", import.meta.url));
+const outRoot = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const gameRoot = join(here, "game");
+const shotsRoot = join(here, "screenshots");
+const outGame = join(outRoot, "game");
+const outShots = join(outRoot, "screenshots");
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+// The scorer's caps, copied from the kit's reference gate.
+const CAPS = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
+};
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+function walk(dir) {
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...walk(full));
+    else found.push(full);
+  }
+  return found;
+}
 
-// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
-// scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
-// files, in all, or a path under game/ over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
-// screenshots/ and dossier.json).
-writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    game_max_files: 993,
-    game_max_bytes: 50331648,
-    game_path_max_bytes: 1000,
-  }),
-);
+function fail(message) {
+  console.error(`verdant-drift: ${message}`);
+  process.exit(1);
+}
+
+if (!existsSync(gameRoot)) fail("game/ is missing beside main.ts");
+const gameFiles = walk(gameRoot);
+if (gameFiles.length > CAPS.game_max_files) fail(`${gameFiles.length} game files exceeds ${CAPS.game_max_files}`);
+let gameBytes = 0;
+for (const file of gameFiles) {
+  const rel = relative(here, file);
+  const size = statSync(file).size;
+  gameBytes += size;
+  if (Buffer.byteLength(rel, "utf8") > CAPS.game_path_max_bytes) fail(`${rel} has a path over ${CAPS.game_path_max_bytes} bytes`);
+}
+if (gameBytes > CAPS.game_max_bytes) fail(`game/ is ${gameBytes} bytes, over the ${CAPS.game_max_bytes} cap`);
+
+const shots = existsSync(shotsRoot)
+  ? readdirSync(shotsRoot).filter((name) => /\.(jpe?g|png|webp)$/i.test(name)).sort()
+  : [];
+if (shots.length === 0) fail("screenshots/ holds no image; the cover is the first by name");
+if (shots.length > CAPS.screenshots.max) fail(`${shots.length} screenshots, cap is ${CAPS.screenshots.max}`);
+for (const name of shots) {
+  const size = statSync(join(shotsRoot, name)).size;
+  if (size > CAPS.screenshots.max_bytes) fail(`${name} is ${size} bytes, over ${CAPS.screenshots.max_bytes}`);
+}
+
+mkdirSync(outGame, { recursive: true });
+cpSync(gameRoot, outGame, { recursive: true });
+mkdirSync(outShots, { recursive: true });
+cpSync(shotsRoot, outShots, { recursive: true });
+if (existsSync(join(here, "shots.json"))) cpSync(join(here, "shots.json"), join(outRoot, "shots.json"));
+
+const dossier = buildDossier(outRoot, CAPS);
+writeFileSync(join(outRoot, "dossier.json"), dossier);
+
+const dossierBytes = statSync(join(outRoot, "dossier.json")).size;
+console.log(`verdant-drift: ${gameFiles.length} game files (${gameBytes} bytes), ${shots.length} screenshots`);
+console.log(`verdant-drift: dossier.json ${dossierBytes} bytes at ${outRoot}`);
