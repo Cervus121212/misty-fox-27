@@ -1,168 +1,157 @@
-// Deterministic screenshot scenes: ?shot=title|play|build|win&seed=N.
-// Each one stages real game state and lets the normal renderer paint it, then sets
-// window.__shotReady. Nothing here is a separate mock-up — it is the game itself.
-import { B } from "./blocks.js";
-import { DAY_SECONDS, SPORES_GOAL } from "./config.js";
+// Debug screenshot scenes: ?shot=title|play|build|win&seed=N
+// Each one stages the real game (same world, same growth, same HUD) so the
+// screenshots are genuine renders rather than mock-ups.
 
-function ground(world, x, z) {
-  const y = world.surfaceAt(Math.round(x), Math.round(z));
-  return y === null ? 1 : y;
+import { B, PLAYER, SUNSPORE_GOAL, UI } from './config.js';
+
+/** Yaw that points the camera along a horizontal direction. */
+function yawToward(dx, dz) {
+  return Math.atan2(-dx, -dz);
 }
 
-function placeCamera(player, camera, feet, target) {
-  player.position.set(feet.x, feet.y, feet.z);
-  player.frozen = true;
-  player.lookAt(target);
-  player.update(0.016, { down: () => false }, false);
-  player.highlight.visible = false;
-  player.ghost.visible = false;
-  camera.updateProjectionMatrix();
+function standOn(world, player, x, z, lift = 1.05) {
+  const y = world.surfaceY(Math.round(x), Math.round(z));
+  player.position.set(x, (y < 0 ? PLAYER.spawn.y : y + lift), z);
+  player.velocity.set(0, 0, 0);
 }
 
-// A tended plot with all three visible growth stages plus their grown results.
-function seedbed(world, growth) {
-  // Clear the plot of scattered boulders and level its surface to loam.
-  for (let x = 3; x <= 13; x += 1) {
-    for (let z = 8; z <= 16; z += 1) {
-      const top = world.topAt(x, z);
-      if (top === null) continue;
-      for (let y = top + 1; y <= top + 4; y += 1) world.set(x, y, z, 0);
-      if (world.get(x, top, z) !== B.SKYSTONE) world.set(x, top, z, B.LOAM);
+/** Plant a row of seedbeds at fixed growth stages so the twist is readable. */
+function stageBeds(game) {
+  const { world, growth } = game;
+  const baseX = world.camp.x + 11;
+  const baseZ = world.camp.z - 1;
+  let planted = 0;
+  for (let i = 0; i < 4; i += 1) {
+    for (let j = 0; j < 2; j += 1) {
+      const x = baseX + i * 2;
+      const z = baseZ + j * 2;
+      const y = world.surfaceY(x, z);
+      if (y < 0) continue;
+      world.set(x, y, z, B.LOAM);
+      world.set(x, y + 1, z, B.AIR);
+      world.set(x, y + 2, z, B.AIR);
+      const plant = growth.plant(x, y, z);
+      if (!plant) continue;
+      const stage = (i + j) % 3;
+      plant.age = stage === 0 ? plant.need * 0.18 : stage === 1 ? plant.need * 0.5 : plant.need * 0.84;
+      plant.stage = stage;
+      growth.rebuildStage(plant);
+      if (i === 1) {
+        growth.water(plant);
+        plant.age = plant.need * 0.72;
+        plant.stage = 2;
+        growth.rebuildStage(plant);
+      }
+      planted += 1;
     }
   }
-
-  const spots = [
-    { kind: "cloud", x: 5, z: 11, t: 2.5 },
-    { kind: "bloom", x: 8, z: 11, t: 8 },
-    { kind: "cloud", x: 11, z: 11, t: 14 },
-  ];
-  for (const spot of spots) {
-    const sy = ground(world, spot.x, spot.z);
-    growth.spawnPlant(spot.kind, spot.x, sy, spot.z, spot.t);
-  }
-
-  const bx = 11;
-  const bz = 14;
-  const by = ground(world, bx, bz);
-  world.set(bx, by, bz, B.BLOOMSTONE);
-  world.set(bx + 1, by, bz, B.GLOWCAP);
-  world.set(bx, by, bz + 1, B.GLOWCAP);
-  world.set(bx - 1, by, bz + 1, B.BLOOMSTONE);
-
-  const ty = ground(world, 14, 3);
-  world.growTree(14, ty, 3, 3);
-  const ty2 = ground(world, 2, 5);
-  world.growTree(2, ty2, 5, 2);
-  world.rebuild();
+  return planted;
 }
 
-function hud(state, overrides = {}) {
-  return {
-    spores: state.spores,
-    seeds: state.seeds,
-    dew: state.dew,
-    lives: state.lives,
-    timeLeft: state.timeLeft,
-    dayLength: DAY_SECONDS,
-    inventory: state.inventory,
-    slot: state.slot,
-    seedKind: state.seedKind,
-    heartPlanted: false,
-    heartBloomed: false,
-    prompt: "E  plant cloudseed  ·  Q  water",
-    growHint: true,
-    ...overrides,
-  };
-}
-
-export function stageShot(name, ctx) {
-  const { camera, world, sky, player, growth, ui, state, seed, particles } = ctx;
-  state.mode = "play";
-  state.timeLeft = 248;
-  state.spores = 7;
-  state.dew = 3;
-  state.seeds = { cloud: 2, bloom: 1 };
-  state.inventory.blocks = { loam: 9, cloudwood: 6, bloomstone: 4, mossrock: 11, skystone: 5 };
-  state.lives = 3;
-  state.mined = 17;
-  state.grown = 3;
-  state.seedKind = "cloud";
-  state.slot = 1;
-
-  if (name === "title") {
-    world.growTree(-9, ground(world, -9, 9), 9, 4);
-    world.growTree(14, ground(world, 14, -7), -7, 3);
-    world.rebuild();
-    camera.position.set(38, 26, 44);
-    camera.lookAt(-6, 0.5, 8);
-    sky.update(0.9, 0.016);
-    particles.update(0.016);
-    ui.showTitle(seed, () => {});
-    return { dayRatio: 0.9 };
-  }
-
-  if (name === "play") {
-    seedbed(world, growth);
-    growth.spawnPlant("bloom", 12, ground(world, 12, 12), 12, 6);
-    world.rebuild();
-    const feet = { x: 8.2, y: ground(world, 8, 16), z: 16.1 };
-    placeCamera(player, camera, feet, { x: 8.2, y: feet.y + 1.0, z: 10.6 });
-    sky.update(0.78, 0.016);
-    particles.update(0.016);
-    ui.setHudVisible(true);
-    ui.clearScreen();
-    ui.update(hud(state));
-    return { dayRatio: 0.78 };
-  }
-
-  if (name === "build") {
-    seedbed(world, growth);
-    const z = 5;
-    for (let i = 0; i < 11; i += 1) {
-      world.set(23 + i, 1, z, B.CLOUDWOOD);
-      world.set(23 + i, 1, z + 1, B.CLOUDWOOD);
+function buildBridge(game) {
+  const { world } = game;
+  const startX = world.camp.x + 18;
+  const startZ = world.camp.z + 6;
+  const endX = 56 - 12;
+  const endZ = 28 - 8;
+  const startGround = world.surfaceY(startX, startZ);
+  const y = (startGround < 0 ? 25 : startGround) + 2;
+  const steps = Math.max(Math.abs(endX - startX), Math.abs(endZ - startZ));
+  const dx = (endX - startX) / steps;
+  const dz = (endZ - startZ) / steps;
+  let laid = 0;
+  for (let i = 0; i <= steps; i += 1) {
+    const x = Math.round(startX + dx * i);
+    const z = Math.round(startZ + dz * i);
+    if (world.surfaceY(x, z) > y - 1) continue; // already ground: keep walking
+    for (let w = 0; w < 2; w += 1) {
+      world.set(x, y - 1, z + w, B.CLOUDWOOD);
+      world.set(x, y, z + w, B.AIR);
+      world.set(x, y + 1, z + w, B.AIR);
+      laid += 1;
     }
-    world.set(26, 2, z + 1, B.BLOOMSTONE);
-    world.set(29, 2, z, B.MOSSROCK);
-    world.set(31, 2, z + 1, B.CLOUDWOOD);
-    world.set(33, 2, z, B.LEAFBLOOM);
-    world.rebuild();
-    const feet = { x: 20.5, y: 3.4, z: 10.8 };
-    placeCamera(player, camera, feet, { x: 36.5, y: 2.0, z: 5.4 });
-    sky.update(0.62, 0.016);
-    particles.update(0.016);
-    ui.setHudVisible(true);
-    ui.clearScreen();
-    ui.update(hud(state, {
-      spores: 9,
-      dew: 2,
-      lives: 2,
-      timeLeft: 171,
-      seeds: { cloud: 1, bloom: 2 },
-      inventory: { blocks: { loam: 7, cloudwood: 3, bloomstone: 2, mossrock: 6, skystone: 3 } },
-      prompt: "Right click to lay cloudwood — bridge the gap to Fernstep",
-      growHint: false,
-    }));
-    return { dayRatio: 0.62 };
+  }
+  return { startX, startZ, dx, dz, laid, y };
+}
+
+/**
+ * Stage the requested scene. Returns a label, or null for the normal game.
+ * The loop keeps physics and growth frozen while a shot is on screen.
+ */
+export function applyShot(game, name) {
+  const { world, player, ui } = game;
+  game.shotMode = name;
+  game.frozen = true;
+
+  if (name === 'title') {
+    standOn(world, player, world.camp.x + 1.5, world.camp.z + 15);
+    player.yaw = yawToward(world.camp.x - 1.5, world.camp.z - 15);
+    player.pitch = -0.12;
+    ui.update(game.hudState(), 0);
+    return 'title';
   }
 
-  // Win scene: Heart Tree in full bloom, golden dusk, result card over the view.
-  growth.demoHeart(true);
-  growth.spawnPlant("bloom", 9, ground(world, 9, 8), 8, 14);
-  growth.spawnPlant("cloud", 12, ground(world, 12, 4), 4, 3);
-  world.rebuild();
-  state.timeLeft = 96;
-  state.spores = SPORES_GOAL;
-  state.mined = 42;
-  state.grown = 9;
-  sky.update(0.56, 0.016);
-  particles.update(0.016);
-  camera.position.set(10.6, 6.1, 13.6);
-  camera.lookAt(3.9, 9.1, 1.2);
-  ui.setHudVisible(false);
-  ui.showResult("win", {
-    stats: { timeLeft: 96, mined: 42, grown: 9, spores: 12, lives: 3 },
-    onRestart: () => {},
-  });
-  return { dayRatio: 0.56 };
+  if (name === 'play') {
+    stageBeds(game);
+    standOn(world, player, world.camp.x + 4, world.camp.z + 0.5);
+    player.yaw = yawToward(52, 27) + 0.12;
+    player.pitch = -0.16;
+    player.sunspores = 6;
+    player.seeds = 4;
+    player.dew = 2;
+    player.inventory[B.CLOUDWOOD] = 9;
+    player.planted = 8;
+    player.watered = 1;
+    player.mined = 14;
+    player.selected = 1;
+    game.sunsporesCollected = 6;
+    game.timeLeft = 318;
+    ui.update(game.hudState(), 0);
+    return 'play';
+  }
+
+  if (name === 'build') {
+    const bridge = buildBridge(game);
+    const along = 6;
+    player.position.set(bridge.startX + bridge.dx * along + 0.5, bridge.y + 0.05, bridge.startZ + bridge.dz * along + 1.5);
+    player.velocity.set(0, 0, 0);
+    player.yaw = yawToward(bridge.dx, bridge.dz);
+    player.pitch = -0.07;
+    player.inventory[B.CLOUDWOOD] = 6;
+    player.selected = 1;
+    player.sunspores = 9;
+    game.sunsporesCollected = 9;
+    game.timeLeft = 201;
+    player.planted = 11;
+    ui.update(game.hudState(), 0);
+    return 'build';
+  }
+
+  if (name === 'win') {
+    world.bloomHeart();
+    world.heart.planted = true;
+    world.heart.bloomed = true;
+    world.heart.fed = 8;
+    game.sunsporesCollected = SUNSPORE_GOAL;
+    player.sunspores = 4;
+    player.planted = 9;
+    player.watered = 5;
+    player.mined = 63;
+    player.placed = 41;
+    game.timeLeft = 260;
+    const camX = world.camp.x + 12;
+    const camZ = world.camp.z + 10;
+    standOn(world, player, camX, camZ);
+    player.yaw = yawToward(world.heart.x + 0.5 - camX, world.heart.z + 0.5 - camZ) - 0.3;
+    player.pitch = 0.18;
+    game.won = true;
+    game.winTimer = 1;
+    document.getElementById('end').classList.add('shot-win');
+    ui.update(game.hudState(), 0);
+    ui.showEnd('win', game.stats('win'));
+    void UI.goalBloom;
+    return 'win';
+  }
+
+  return null;
 }

@@ -1,277 +1,241 @@
-// The player: a small capsule walking a voxel world. It owns look, gravity,
-// block collision (with a one-step ledge assist), the target reticle, and the
-// two direct verbs — break the block you see, or place the one in your hand.
-import * as THREE from "three";
-import { BLOCKS } from "./blocks.js";
-import { PLAYER } from "./config.js";
-import { moveAxis } from "./input.js";
+// First-person player: voxel collision, jumping, mining and placing, lives and the
+// respawn at camp. The camera lives here so look and movement stay in one place.
 
-const EPS = 0.0005;
+import * as THREE from 'three';
+import { B, LIVES, PLAYER, START_KIT, WORLD_FLOOR } from './config.js';
+
+const HALF = PLAYER.width / 2;
+const EPS = 1e-4;
 
 export class Player {
-  constructor(scene, camera, world, spawn) {
-    this.scene = scene;
+  constructor(camera, world) {
     this.camera = camera;
     this.world = world;
-    this.spawn = { ...spawn };
-    this.position = new THREE.Vector3(spawn.x, spawn.y, spawn.z);
+    this.position = new THREE.Vector3(PLAYER.spawn.x, PLAYER.spawn.y, PLAYER.spawn.z);
     this.velocity = new THREE.Vector3();
-    this.yaw = 0;
-    this.pitch = 0;
+    this.yaw = PLAYER.spawn.yaw;
+    this.pitch = -0.08;
     this.onGround = false;
-    this.bobPhase = 0;
-    this.bob = 0;
-    this.target = null;
-    this.frozen = false;
-
-    const geo = new THREE.BoxGeometry(1.02, 1.02, 1.02);
-    this.highlight = new THREE.LineSegments(
-      new THREE.EdgesGeometry(geo),
-      new THREE.LineBasicMaterial({ color: 0xfff2c4, transparent: true, opacity: 0.85, depthTest: true }),
-    );
-    this.highlight.name = "block-target";
-    this.highlight.visible = false;
-    scene.add(this.highlight);
-
-    this.ghost = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.0, 1.0, 1.0)),
-      new THREE.LineBasicMaterial({ color: 0x8ff2d0, transparent: true, opacity: 0.35 }),
-    );
-    this.ghost.name = "block-placement-ghost";
-    this.ghost.visible = false;
-    scene.add(this.ghost);
+    this.lives = LIVES;
+    this.inventory = { ...START_KIT.blocks };
+    this.seeds = START_KIT.seeds;
+    this.dew = START_KIT.dew;
+    this.sunspores = START_KIT.sunspores;
+    this.heartseed = START_KIT.heartseed;
+    this.selected = 0;
+    this.mined = 0;
+    this.placed = 0;
+    this.planted = 0;
+    this.watered = 0;
+    this.walkPhase = 0;
+    this.shake = 0;
+    this.locked = true;
+    this.spawnPoint = { ...PLAYER.spawn };
+    this.placeAtSpawnPoint();
   }
 
-  setSpawn(x, y, z) {
-    this.spawn = { x, y, z };
-  }
-
-  reset() {
-    this.position.set(this.spawn.x, this.spawn.y, this.spawn.z);
+  /** Drop the player onto the highest block near the camp spawn. */
+  placeAtSpawnPoint() {
+    const sx = Math.round(PLAYER.spawn.x);
+    const sz = Math.round(PLAYER.spawn.z);
+    let y = this.world.surfaceY(sx, sz);
+    if (y < 0) y = PLAYER.spawn.y;
+    this.position.set(sx + 0.5, y + 1.05, sz + 0.5);
+    this.spawnPoint = { x: this.position.x, y: this.position.y, z: this.position.z, yaw: PLAYER.spawn.yaw };
     this.velocity.set(0, 0, 0);
-    this.yaw = -0.7;
-    this.pitch = -0.16;
-    this.onGround = false;
   }
 
-  lookAt(target) {
-    const eye = this.eyePosition();
-    const dx = target.x - eye.x;
-    const dy = target.y - eye.y;
-    const dz = target.z - eye.z;
-    this.yaw = Math.atan2(-dx, -dz);
-    this.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+  eyePosition() {
+    return new THREE.Vector3(this.position.x, this.position.y + PLAYER.eye, this.position.z);
   }
 
-  eyePosition(out = new THREE.Vector3()) {
-    return out.set(this.position.x, this.position.y + PLAYER.eye, this.position.z);
-  }
-
-  aimDirection(out = new THREE.Vector3()) {
+  lookDirection() {
     const cp = Math.cos(this.pitch);
-    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp).normalize();
+    return new THREE.Vector3(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
   }
 
-  collides(px = this.position.x, py = this.position.y, pz = this.position.z) {
-    const hw = PLAYER.halfWidth;
-    const h = PLAYER.height;
-    let hit = false;
-    this.world.boxesOverlapping(px - hw + EPS, py + EPS, pz - hw + EPS, px + hw - EPS, py + h - EPS, pz + hw - EPS, () => {
-      hit = true;
-      return true;
-    });
-    return hit;
-  }
-
-  addLook(dx, dy) {
-    const sensitivity = 0.0024;
+  applyLook(dx, dy) {
+    const sensitivity = 0.0022;
     this.yaw -= dx * sensitivity;
     this.pitch -= dy * sensitivity;
-    this.pitch = Math.max(-Math.PI / 2 + 0.08, Math.min(Math.PI / 2 - 0.08, this.pitch));
+    const limit = Math.PI / 2 - 0.02;
+    this.pitch = Math.max(-limit, Math.min(limit, this.pitch));
+    if (this.yaw > Math.PI) this.yaw -= Math.PI * 2;
+    if (this.yaw < -Math.PI) this.yaw += Math.PI * 2;
   }
 
-  update(dt, input, active = true) {
-    if (this.frozen) {
-      this.camera.position.copy(this.eyePosition());
-      this.camera.rotation.set(this.pitch, this.yaw, 0, "YXZ");
-      return;
-    }
-    const speed = PLAYER.walkSpeed;
-    let wishX = 0;
-    let wishZ = 0;
-    if (active) {
-      const { forward, strafe } = moveAxis(input);
-      if (forward !== 0 || strafe !== 0) {
-        const sin = Math.sin(this.yaw);
-        const cos = Math.cos(this.yaw);
-        wishX = -sin * forward + cos * strafe;
-        wishZ = -cos * forward - sin * strafe;
-        const len = Math.hypot(wishX, wishZ) || 1;
-        wishX = (wishX / len) * speed;
-        wishZ = (wishZ / len) * speed;
+  collides(x, y, z) {
+    const minX = Math.floor(x - HALF + EPS);
+    const maxX = Math.floor(x + HALF - EPS);
+    const minY = Math.floor(y + EPS);
+    const maxY = Math.floor(y + PLAYER.height - EPS);
+    const minZ = Math.floor(z - HALF + EPS);
+    const maxZ = Math.floor(z + HALF - EPS);
+    for (let bx = minX; bx <= maxX; bx += 1) {
+      for (let by = minY; by <= maxY; by += 1) {
+        for (let bz = minZ; bz <= maxZ; bz += 1) {
+          if (this.world.isSolid(bx, by, bz)) return true;
+        }
       }
     }
+    return false;
+  }
 
-    const accel = this.onGround ? 16 : 5.5;
+  /** Step the body forward on one axis, refusing a move that would tunnel into blocks. */
+  moveAxis(axis, delta) {
+    if (delta === 0) return false;
+    const steps = Math.max(1, Math.ceil(Math.abs(delta) / 0.2));
+    const stepDelta = delta / steps;
+    for (let i = 0; i < steps; i += 1) {
+      const next = this.position.clone();
+      next[axis] += stepDelta;
+      if (!this.collides(next.x, next.y, next.z)) {
+        this.position.copy(next);
+      } else {
+        // One-block step assist: walk up ledges without jumping.
+        if (axis !== 'y' && this.onGround) {
+          const raised = next.clone();
+          raised.y += 1.02;
+          if (!this.collides(raised.x, raised.y, raised.z)) {
+            this.position.copy(raised);
+            continue;
+          }
+        }
+        this.velocity[axis] = 0;
+        return false;
+      }
+    }
+    return true;
+  }
+
+  update(dt, input) {
+    const look = input.consumeLook();
+    if (look.x || look.y) this.applyLook(look.x, look.y);
+
+    const axis = input.axis();
+    const speed = PLAYER.speed;
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    let wishX = 0;
+    let wishZ = 0;
+    if (axis.forward !== 0) {
+      wishX -= sinY * axis.forward;
+      wishZ -= cosY * axis.forward;
+    }
+    if (axis.strafe !== 0) {
+      wishX += cosY * axis.strafe;
+      wishZ -= sinY * axis.strafe;
+    }
+    const wishLen = Math.hypot(wishX, wishZ);
+    if (wishLen > 0) {
+      wishX = (wishX / wishLen) * speed;
+      wishZ = (wishZ / wishLen) * speed;
+    }
+    const accel = this.onGround ? 14 : 6;
     this.velocity.x += (wishX - this.velocity.x) * Math.min(1, accel * dt);
     this.velocity.z += (wishZ - this.velocity.z) * Math.min(1, accel * dt);
 
-    const jumping = active && input.down("Space");
-    if (jumping && this.onGround) {
-      this.velocity.y = PLAYER.jumpSpeed;
+    if (axis.jump && this.onGround) {
+      this.velocity.y = PLAYER.jump;
       this.onGround = false;
     }
     this.velocity.y -= PLAYER.gravity * dt;
-    if (this.velocity.y < -34) this.velocity.y = -34;
+    this.velocity.y = Math.max(this.velocity.y, -32);
 
-    this.moveHorizontal(this.velocity.x * dt, this.velocity.z * dt);
-    this.moveVertical(this.velocity.y * dt);
-
-    const moving = Math.hypot(this.velocity.x, this.velocity.z) > 0.7 && this.onGround;
-    if (moving) {
-      this.bobPhase += dt * (7 + Math.hypot(this.velocity.x, this.velocity.z) * 0.6);
-      this.bob += (Math.sin(this.bobPhase) * 0.038 - this.bob) * Math.min(1, dt * 14);
-    } else {
-      this.bob += (0 - this.bob) * Math.min(1, dt * 8);
-    }
-
-    const eye = this.eyePosition();
-    this.camera.position.set(eye.x, eye.y + this.bob, eye.z);
-    this.camera.rotation.set(this.pitch, this.yaw, 0, "YXZ");
-
-    if (active) this.updateTarget();
-    else this.clearTarget();
-  }
-
-  moveHorizontal(dx, dz) {
-    if (dx !== 0) {
-      const before = this.position.x;
-      this.position.x += dx;
-      if (this.collides()) {
-        if (this.onGround && !this.collides(this.position.x, this.position.y + 1.04, this.position.z)) {
-          this.position.y += 1.02;
-          if (this.collides()) {
-            this.position.y -= 1.02;
-            this.position.x = before;
-          }
-        } else {
-          this.position.x = before;
-        }
-        this.velocity.x = 0;
-      }
-    }
-    if (dz !== 0) {
-      const before = this.position.z;
-      this.position.z += dz;
-      if (this.collides()) {
-        if (this.onGround && !this.collides(this.position.x, this.position.y + 1.04, this.position.z)) {
-          this.position.y += 1.02;
-          if (this.collides()) {
-            this.position.y -= 1.02;
-            this.position.z = before;
-          }
-        } else {
-          this.position.z = before;
-        }
-        this.velocity.z = 0;
-      }
-    }
-  }
-
-  moveVertical(dy) {
-    const hw = PLAYER.halfWidth;
-    const h = PLAYER.height;
-    this.position.y += dy;
-    let highest = -Infinity;
-    let lowest = Infinity;
-    let touched = false;
-    this.world.boxesOverlapping(
-      this.position.x - hw + EPS,
-      this.position.y + EPS,
-      this.position.z - hw + EPS,
-      this.position.x + hw - EPS,
-      this.position.y + h - EPS,
-      this.position.z + hw - EPS,
-      (x, y, z) => {
-        touched = true;
-        highest = Math.max(highest, y + 1);
-        lowest = Math.min(lowest, y);
-        return false;
-      },
-    );
-    if (!touched) {
-      this.onGround = false;
-      return;
-    }
-    if (dy <= 0) {
-      this.position.y = highest;
-      this.velocity.y = 0;
+    this.moveAxis('x', this.velocity.x * dt);
+    this.moveAxis('z', this.velocity.z * dt);
+    const beforeY = this.position.y;
+    const movedY = this.moveAxis('y', this.velocity.y * dt);
+    if (!movedY && this.velocity.y < 0) {
       this.onGround = true;
+      this.position.y = Math.round(this.position.y * 100) / 100;
     } else {
-      this.position.y = lowest - h - 0.002;
-      this.velocity.y = 0;
+      this.onGround = false;
     }
-  }
-
-  updateTarget() {
-    const eye = this.eyePosition();
-    const dir = this.aimDirection();
-    const hit = this.world.raycast(eye, dir, PLAYER.reach);
-    this.target = hit;
-    if (!hit) {
-      this.highlight.visible = false;
-      this.ghost.visible = false;
-      return;
+    if (this.onGround && Math.abs(this.position.y - beforeY) < 1e-6 && this.velocity.y <= 0) {
+      this.onGround = true;
     }
-    this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
-    this.highlight.visible = true;
-    const gx = hit.x + hit.normal[0];
-    const gy = hit.y + hit.normal[1];
-    const gz = hit.z + hit.normal[2];
-    const cellFree = this.world.get(gx, gy, gz) === 0;
-    this.ghost.position.set(gx + 0.5, gy + 0.5, gz + 0.5);
-    this.ghost.visible = cellFree && hit.normal.some((n) => n !== 0);
-    this.ghost.updateMatrixWorld();
+
+    const horizontalSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    this.walkPhase += horizontalSpeed * dt * 1.8;
+    this.shake = Math.max(0, this.shake - dt * 2.4);
+
+    const bob = this.onGround ? Math.sin(this.walkPhase) * Math.min(0.045, horizontalSpeed * 0.01) : 0;
+    this.syncCamera(bob);
   }
 
-  clearTarget() {
-    this.target = null;
-    this.highlight.visible = false;
-    this.ghost.visible = false;
+  /** Place the camera at the eye, with the current look, without simulating physics. */
+  syncCamera(bob = 0) {
+    const shakeX = (Math.random() - 0.5) * this.shake * 0.18;
+    const shakeY = (Math.random() - 0.5) * this.shake * 0.18;
+    this.camera.position.set(
+      this.position.x + shakeX,
+      this.position.y + PLAYER.eye + bob + shakeY,
+      this.position.z,
+    );
+    this.camera.rotation.set(this.pitch, this.yaw, Math.sin(this.walkPhase * 0.5) * 0.006, 'YXZ');
+    this.camera.updateMatrixWorld();
   }
 
-  // Break the targeted block; the caller decides what it drops and plays the sound.
-  breakTarget() {
-    const hit = this.world.raycast(this.eyePosition(), this.aimDirection(), PLAYER.reach);
+  /** Below the islands, or too far out: one life gone. */
+  isFalling() {
+    return this.position.y < WORLD_FLOOR;
+  }
+
+  fall() {
+    this.lives = Math.max(0, this.lives - 1);
+    this.shake = 1.4;
+    return this.lives;
+  }
+
+  respawn() {
+    this.position.set(this.spawnPoint.x, this.spawnPoint.y, this.spawnPoint.z);
+    this.velocity.set(0, 0, 0);
+    this.yaw = this.spawnPoint.yaw;
+    this.pitch = -0.08;
+  }
+
+  addBlock(kind, amount = 1) {
+    this.inventory[kind] = (this.inventory[kind] ?? 0) + amount;
+  }
+
+  takeBlock(kind) {
+    if ((this.inventory[kind] ?? 0) <= 0) return false;
+    this.inventory[kind] -= 1;
+    return true;
+  }
+
+  /** Mine the block under the crosshair. Returns the block that was removed. */
+  mine() {
+    const hit = this.world.raycast(this.eyePosition(), this.lookDirection(), PLAYER.reach);
     if (!hit) return null;
-    const before = this.world.get(hit.x, hit.y, hit.z);
-    const def = BLOCKS[before];
-    if (def?.protected) return { ...hit, id: before, protected: true };
-    this.world.set(hit.x, hit.y, hit.z, 0);
-    this.updateTarget();
-    return { ...hit, id: before };
+    if (hit.kind === B.HEARTWOOD && hit.x === this.world.heart.x && hit.y === this.world.heart.y && hit.z === this.world.heart.z) {
+      return { x: hit.x, y: hit.y, z: hit.z, kind: hit.kind, protected: true };
+    }
+    if (!this.world.set(hit.x, hit.y, hit.z, B.AIR)) return null;
+    this.mined += 1;
+    return { x: hit.x, y: hit.y, z: hit.z, kind: hit.kind, normal: hit.normal };
   }
 
-  placeTarget(id) {
-    const hit = this.world.raycast(this.eyePosition(), this.aimDirection(), PLAYER.reach);
+  /** Place the selected block against the face under the crosshair. */
+  place(kind) {
+    if (kind === B.HEARTWOOD && !this.takeBlock(B.HEARTWOOD)) return null;
+    const hit = this.world.raycast(this.eyePosition(), this.lookDirection(), PLAYER.reach);
     if (!hit) return null;
-    const x = hit.x + hit.normal[0];
-    const y = hit.y + hit.normal[1];
-    const z = hit.z + hit.normal[2];
-    if (!this.world.inside(x, y, z)) return null;
-    if (this.world.get(x, y, z) !== 0) return null;
-
-    const hw = PLAYER.halfWidth;
-    const playerMin = { x: this.position.x - hw, y: this.position.y, z: this.position.z - hw };
-    const playerMax = { x: this.position.x + hw, y: this.position.y + PLAYER.height, z: this.position.z + hw };
-    const overlapsPlayer =
-      x + 1 > playerMin.x && x < playerMax.x &&
-      y + 1 > playerMin.y && y < playerMax.y &&
-      z + 1 > playerMin.z && z < playerMax.z;
-    if (overlapsPlayer) return null;
-
-    this.world.set(x, y, z, id);
-    this.updateTarget();
-    return { x, y, z };
+    const x = hit.x + hit.normal.x;
+    const y = hit.y + hit.normal.y;
+    const z = hit.z + hit.normal.z;
+    if (this.world.get(x, y, z) !== B.AIR) return null;
+    // Never entomb the player in a block they are standing in.
+    const px = this.position.x;
+    const py = this.position.y;
+    const pz = this.position.z;
+    const insidePlayer =
+      x + 1 > px - HALF && x < px + HALF && z + 1 > pz - HALF && z < pz + HALF && y + 1 > py && y < py + PLAYER.height;
+    if (insidePlayer) return null;
+    if (kind !== B.HEARTWOOD && !this.takeBlock(kind)) return null;
+    if (!this.world.set(x, y, z, kind)) return null;
+    this.placed += 1;
+    return { x, y, z, kind };
   }
 }

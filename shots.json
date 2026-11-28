@@ -1,6 +1,6 @@
 [
-  { "name": "1-title.jpg", "query": "?shot=title&seed=4160523" },
-  { "name": "2-play.jpg", "query": "?shot=play&seed=4160523" },
-  { "name": "3-bridge.jpg", "query": "?shot=build&seed=4160523" },
-  { "name": "4-bloom.jpg", "query": "?shot=win&seed=4160523" }
+  { "name": "1-title.jpg", "query": "?shot=title&seed=20261128" },
+  { "name": "2-play.jpg", "query": "?shot=play&seed=20261128" },
+  { "name": "3-bridge.jpg", "query": "?shot=build&seed=20261128" },
+  { "name": "4-bloom.jpg", "query": "?shot=win&seed=20261128" }
 ]

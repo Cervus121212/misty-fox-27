@@ -1,116 +1,114 @@
-// Break debris, growth sparkles and dew drips: one pooled InstancedMesh of tiny
-// cubes, plus a slow cloud of pollen motes that hangs over the islands.
-import * as THREE from "three";
-import { mulberry32 } from "./random.js";
+// One instanced cube pool handles every burst: mining chips, growth sparkles,
+// dew droplets and the Heart Tree bloom.
+
+import * as THREE from 'three';
 
 const MAX = 320;
 
 export class Particles {
-  constructor(scene, seed) {
-    this.scene = scene;
-    this.pool = [];
-    const geo = new THREE.BoxGeometry(0.13, 0.13, 0.13);
-    const mat = new THREE.MeshBasicMaterial({ toneMapped: false });
-    this.mesh = new THREE.InstancedMesh(geo, mat, MAX);
-    this.mesh.name = "debris-particles";
-    this.mesh.frustumCulled = false;
+  constructor(scene) {
+    const geometry = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+    const material = new THREE.MeshLambertMaterial({ vertexColors: false });
+    this.mesh = new THREE.InstancedMesh(geometry, material, MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.count = MAX;
+    const white = new THREE.Color('#ffffff');
+    for (let i = 0; i < MAX; i += 1) this.mesh.setColorAt(i, white);
     scene.add(this.mesh);
-    this.dummy = new THREE.Object3D();
-    this.color = new THREE.Color();
 
-    const rng = mulberry32(seed ^ 0x1f3d);
-    const count = 260;
-    const positions = new Float32Array(count * 3);
-    this.moteSeeds = [];
-    for (let i = 0; i < count; i += 1) {
-      const x = -30 + rng() * 100;
-      const y = -2 + rng() * 20;
-      const z = -24 + rng() * 78;
-      positions[i * 3] = x;
-      positions[i * 3 + 1] = y;
-      positions[i * 3 + 2] = z;
-      this.moteSeeds.push({ x, y, z, phase: rng() * Math.PI * 2, speed: 0.16 + rng() * 0.3 });
+    this.items = [];
+    for (let i = 0; i < MAX; i += 1) {
+      this.items.push({ life: 0, max: 1, pos: new THREE.Vector3(), vel: new THREE.Vector3(), spin: 0, size: 1, gravity: 18 });
     }
-    const geo2 = new THREE.BufferGeometry();
-    geo2.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    this.moteMat = new THREE.PointsMaterial({
-      color: 0xfff3c9,
-      size: 0.09,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-      sizeAttenuation: true,
-    });
-    this.motes = new THREE.Points(geo2, this.moteMat);
-    this.motes.name = "drift-motes";
-    scene.add(this.motes);
-    this.moteTime = 0;
+    this.cursor = 0;
+    this.matrix = new THREE.Matrix4();
+    this.quat = new THREE.Quaternion();
+    this.scale = new THREE.Vector3();
+    this.hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < MAX; i += 1) this.mesh.setMatrixAt(i, this.hidden);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.dirtyColor = false;
   }
 
-  emit({ kind = "burst", x, y, z, color = 0xffffff, count = 14, spread = 0.6, rise = 2 }) {
+  spawn(x, y, z, color, options = {}) {
+    const item = this.items[this.cursor];
+    this.cursor = (this.cursor + 1) % MAX;
+    item.max = options.life ?? 0.7;
+    item.life = item.max;
+    item.pos.set(x, y, z);
+    item.vel.set(
+      (Math.random() - 0.5) * (options.spread ?? 3.4),
+      (options.up ?? 2.4) + Math.random() * 2,
+      (Math.random() - 0.5) * (options.spread ?? 3.4),
+    );
+    item.gravity = options.gravity ?? 18;
+    item.size = options.size ?? 0.8;
+    item.spin = Math.random() * 6;
+    const index = this.items.indexOf(item);
+    this.mesh.setColorAt(index, color);
+    this.dirtyColor = true;
+    return item;
+  }
+
+  burst(x, y, z, color, count = 10, options = {}) {
     for (let i = 0; i < count; i += 1) {
-      if (this.pool.length >= MAX) this.pool.shift();
-      const angle = Math.random() * Math.PI * 2;
-      const radius = Math.random() * spread;
-      const speed = kind === "drip" ? 0.4 + Math.random() * 0.9 : kind === "spark" ? 0.3 + Math.random() * 0.6 : 1.2 + Math.random() * 2.4;
-      this.pool.push({
-        x: x + Math.cos(angle) * radius,
-        y: y + (Math.random() - 0.3) * spread * 0.6,
-        z: z + Math.sin(angle) * radius,
-        vx: Math.cos(angle) * speed * (kind === "burst" ? 1.6 : 0.6),
-        vy: kind === "drip" ? -speed * 0.7 : rise * (0.4 + Math.random() * 0.9),
-        vz: Math.sin(angle) * speed * (kind === "burst" ? 1.6 : 0.6),
-        life: 0,
-        maxLife: kind === "spark" ? 0.8 + Math.random() * 0.7 : 0.55 + Math.random() * 0.7,
-        gravity: kind === "drip" ? 9 : kind === "spark" ? -0.6 : 15,
-        size: 0.5 + Math.random() * 1.2,
+      this.spawn(
+        x + (Math.random() - 0.5) * 0.7,
+        y + (Math.random() - 0.5) * 0.7,
+        z + (Math.random() - 0.5) * 0.7,
         color,
+        options,
+      );
+    }
+  }
+
+  /** A gentle upward shimmer, used for growth stages and the Heart Tree. */
+  sparkle(x, y, z, color, count = 6) {
+    for (let i = 0; i < count; i += 1) {
+      this.spawn(x + (Math.random() - 0.5) * 0.9, y + Math.random() * 0.9, z + (Math.random() - 0.5) * 0.9, color, {
+        life: 1.4,
+        up: 0.7,
+        spread: 0.5,
+        gravity: -1.4,
+        size: 0.5,
       });
     }
   }
 
   update(dt) {
-    const alive = [];
-    for (const p of this.pool) {
-      p.life += dt;
-      if (p.life >= p.maxLife) continue;
-      p.vy -= p.gravity * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      alive.push(p);
+    let colorsChanged = false;
+    for (let i = 0; i < MAX; i += 1) {
+      const item = this.items[i];
+      if (item.life <= 0) continue;
+      item.life -= dt;
+      if (item.life <= 0) {
+        this.mesh.setMatrixAt(i, this.hidden);
+        colorsChanged = true;
+        continue;
+      }
+      item.vel.y -= item.gravity * dt;
+      item.pos.addScaledVector(item.vel, dt);
+      item.spin += dt * 6;
+      const fade = Math.max(0.05, item.life / item.max);
+      this.quat.setFromEuler(new THREE.Euler(item.spin, item.spin * 0.7, 0));
+      this.scale.setScalar(fade * item.size);
+      this.matrix.compose(item.pos, this.quat, this.scale);
+      this.mesh.setMatrixAt(i, this.matrix);
+      colorsChanged = true;
     }
-    this.pool = alive;
-    for (let i = 0; i < alive.length; i += 1) {
-      const p = alive[i];
-      const fade = 1 - p.life / p.maxLife;
-      this.dummy.position.set(p.x, p.y, p.z);
-      const s = p.size * (0.4 + fade * 0.9);
-      this.dummy.scale.setScalar(s);
-      this.dummy.rotation.set(p.life * 4, p.life * 6, 0);
-      this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(i, this.dummy.matrix);
-      this.color.setHex(p.color);
-      this.mesh.setColorAt(i, this.color);
-    }
-    this.mesh.count = alive.length;
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-
-    this.moteTime += dt;
-    const arr = this.motes.geometry.attributes.position;
-    for (let i = 0; i < this.moteSeeds.length; i += 1) {
-      const m = this.moteSeeds[i];
-      arr.setX(i, m.x + Math.sin(this.moteTime * m.speed + m.phase) * 1.8);
-      arr.setY(i, m.y + Math.sin(this.moteTime * m.speed * 0.7 + m.phase * 1.7) * 1.3);
-      arr.setZ(i, m.z + Math.cos(this.moteTime * m.speed * 0.8 + m.phase) * 1.5);
+    if (colorsChanged || this.dirtyColor) {
+      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+      this.dirtyColor = false;
     }
-    arr.needsUpdate = true;
   }
 
-  setDusk(ratio) {
-    if (this.moteMat) this.moteMat.opacity = 0.24 + ratio * 0.32;
+  clear() {
+    for (let i = 0; i < MAX; i += 1) {
+      this.items[i].life = 0;
+      this.mesh.setMatrixAt(i, this.hidden);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
   }
 }

@@ -1,562 +1,573 @@
-// Verdant Drift — boot and the one loop. A run is seven minutes of daylight on three
-// drifting islands: mine a little, plant a lot, bridge the gaps, and grow the Heart
-// Tree before dusk. All simulation runs in fixed 1/60 s steps.
-import * as THREE from "three";
-import { AudioDeck } from "./audio.js";
-import { B, BLOCKS, BLOCK_BY_KEY } from "./blocks.js";
-import {
-  DAY_SECONDS, DEFAULT_SEED, HOTBAR, MAX_LIVES, SPAWN, SPORES_GOAL, SPORES_TO_FEED, START_DEW,
-} from "./config.js";
-import { Growth } from "./growth.js";
-import { createInput } from "./input.js";
-import { Particles } from "./particles.js";
-import { Player } from "./player.js";
-import { Sky } from "./sky.js";
-import { UI } from "./ui.js";
-import { World } from "./world.js";
-import { stageShot } from "./shots.js";
+// Verdant Drift: bootstrap, game loop and the rules that tie mining, seedgrowth,
+// the dusk clock and the Heart Tree together.
 
-const STEP = 1 / 60;
+import * as THREE from 'three';
+import { B, DAY_SECONDS, DEFAULT_SEED, HEART_FEED, HOTBAR, PLAYER, SUNSPORE_GOAL } from './config.js';
+import { World } from './world.js';
+import { Player } from './player.js';
+import { Growth } from './growth.js';
+import { Sky } from './sky.js';
+import { AudioEngine } from './audio.js';
+import { Particles } from './particles.js';
+import { UI } from './ui.js';
+import { Input } from './input.js';
+import { applyShot } from './shots.js';
+import { blockColor } from './blocks.js';
+
 const params = new URLSearchParams(window.location.search);
-const shotName = params.get("shot");
-const seedParam = Number.parseInt(params.get("seed") ?? "", 10);
-const seed = Number.isInteger(seedParam) ? seedParam : DEFAULT_SEED;
+const seedParam = Number(params.get('seed'));
+const seed = Number.isFinite(seedParam) && seedParam > 0 ? seedParam >>> 0 : DEFAULT_SEED;
+const shotName = params.get('shot');
 
-const canvas = document.getElementById("view");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+class Game {
+  constructor() {
+    this.canvas = document.getElementById('view');
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 900);
+    this.camera.rotation.order = 'YXZ';
 
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 480);
-camera.rotation.order = "YXZ";
+    this.world = new World(seed);
+    this.scene.add(this.world.group);
+    this.sky = new Sky(this.scene, seed);
+    this.player = new Player(this.camera, this.world);
+    this.growth = new Growth(this.world, this.scene);
+    this.particles = new Particles(this.scene);
+    this.audio = new AudioEngine();
+    this.ui = new UI();
+    this.input = new Input(this.canvas);
+    this.ui.setSeed(seed);
 
-const sky = new Sky(scene, seed);
-const world = new World(scene, seed);
-const particles = new Particles(scene, seed);
-const audio = new AudioDeck();
+    this.state = 'title';
+    this.timeLeft = DAY_SECONDS;
+    this.dayLength = DAY_SECONDS;
+    this.sunsporesCollected = 0;
+    this.won = false;
+    this.frozen = false;
+    this.shotMode = null;
+    this.winTimer = 0;
+    this.holdMine = 0;
+    this.holdPlace = 0;
+    this.mouseDown = { left: false, right: false };
+    this.frames = 0;
+    this.shotReadyDone = false;
+    this.clock = new THREE.Clock();
 
-const state = {
-  mode: "title",
-  timeLeft: DAY_SECONDS,
-  spores: 0,
-  dew: START_DEW,
-  lives: MAX_LIVES,
-  inventory: { blocks: { loam: 12, cloudwood: 4, bloomstone: 3, mossrock: 8, skystone: 4 } },
-  seeds: { cloud: 2, bloom: 2 },
-  slot: 0,
-  seedKind: "cloud",
-  mined: 0,
-  grown: 0,
-  respawnIn: 0,
-  winIn: 0,
-  breakCooldown: 0,
-  placeCooldown: 0,
-  hudT: 0,
-  warned: 60,
-  titleTime: 0,
-};
-
-const spawnX = Math.round(SPAWN.x);
-const spawnZ = Math.round(SPAWN.z);
-const spawnY = world.surfaceAt(spawnX, spawnZ) ?? 1;
-
-const player = new Player(scene, camera, world, { x: SPAWN.x, y: spawnY, z: SPAWN.z });
-player.lookAt({ x: 0.5, y: spawnY + 2, z: 0.5 });
-
-const ui = new UI(document.getElementById("hud"), document.getElementById("screens"), document.getElementById("fade"));
-
-const growth = new Growth(scene, world, audio, particles, {
-  onStage(plant, stage) {
-    if (stage === 1) ui.toast(`Your ${plant.kind}seed has taken root — sapling stage`, "");
-  },
-  onMature(plant) {
-    state.grown += 1;
-    if (plant.kind === "cloud") ui.toast("Cloudseed grown: cloudwood and leafbloom ready to harvest", "gold");
-    else ui.toast("Bloomseed opened: glowcaps and bloomstone are ready", "gold");
-  },
-});
-
-const input = createInput(canvas);
-let runningShot = Boolean(shotName);
-let winShown = false;
-let pausedFromLock = false;
-
-function setMuted(muted) {
-  audio.setMuted(muted);
-  ui.toast(muted ? "Sound muted (M)" : "Sound on (M)", "");
-}
-
-function toggleMute() {
-  setMuted(!audio.muted);
-}
-
-function resetRun() {
-  world.reset();
-  growth.reset();
-  particles.pool.length = 0;
-  state.mode = "play";
-  state.timeLeft = DAY_SECONDS;
-  state.spores = 0;
-  state.dew = START_DEW;
-  state.lives = MAX_LIVES;
-  state.inventory.blocks = { loam: 12, cloudwood: 4, bloomstone: 3, mossrock: 8, skystone: 4 };
-  state.seeds = { cloud: 2, bloom: 2 };
-  state.slot = 0;
-  state.seedKind = "cloud";
-  state.mined = 0;
-  state.grown = 0;
-  state.respawnIn = 0;
-  state.winIn = 0;
-  state.breakCooldown = 0;
-  state.placeCooldown = 0;
-  state.warned = 60;
-  winShown = false;
-
-  const y = world.surfaceAt(spawnX, spawnZ) ?? 1;
-  player.setSpawn(SPAWN.x, y, SPAWN.z);
-  player.reset();
-  player.frozen = false;
-  player.lookAt({ x: 0.5, y: y + 2, z: 0.5 });
-
-  ui.clearScreen();
-  ui.clearToast();
-  ui.fade(false);
-  ui.setHudVisible(true);
-  audio.setDusk(1);
-}
-
-function startFromTitle() {
-  audio.unlock();
-  ui.clearScreen();
-  resetRun();
-  input.requestLock();
-  ui.toast("Plant seeds on loam — every block you build comes from a seed", "gold");
-}
-
-function pauseGame() {
-  if (state.mode !== "play") return;
-  state.mode = "paused";
-  player.frozen = true;
-  if (document.pointerLockElement) document.exitPointerLock();
-  ui.showPause(resumeGame);
-}
-
-function resumeGame() {
-  if (state.mode !== "paused") return;
-  state.mode = "play";
-  player.frozen = false;
-  ui.clearScreen();
-  input.requestLock();
-}
-
-function finishWin() {
-  if (winShown) return;
-  winShown = true;
-  state.mode = "win";
-  player.frozen = true;
-  ui.setHudVisible(false);
-  ui.showResult("win", { stats: statsLine(), onRestart: resetRun });
-  if (document.pointerLockElement) document.exitPointerLock();
-}
-
-function loseRun(reason) {
-  if (state.mode === "win" || state.mode === "lose") return;
-  state.mode = "lose";
-  state.winIn = 0;
-  player.frozen = true;
-  audio.lose();
-  ui.fade(false);
-  ui.setHudVisible(false);
-  ui.showResult("lose", { reason, stats: statsLine(), onRestart: resetRun });
-  if (document.pointerLockElement) document.exitPointerLock();
-}
-
-function statsLine() {
-  return {
-    timeLeft: state.timeLeft,
-    mined: state.mined,
-    grown: state.grown,
-    spores: state.spores,
-    lives: state.lives,
-  };
-}
-
-function addItem(key, count = 1) {
-  state.inventory.blocks[key] = (state.inventory.blocks[key] ?? 0) + count;
-}
-
-function addSpore(count = 1) {
-  state.spores += count;
-  audio.spore();
-  ui.toast(`+${count} sunspore${count > 1 ? "s" : ""}  (${Math.min(state.spores, SPORES_GOAL)}/${SPORES_GOAL})`, "spore");
-}
-
-function applyBonus(def) {
-  const bonus = def.bonus ?? {};
-  if (bonus.spore) addSpore(bonus.spore);
-  if (bonus.dew) {
-    state.dew += bonus.dew;
-    ui.toast(`+${bonus.dew} dew — Q waters a sapling`, "");
+    this.buildHighlight();
+    this.bindInput();
+    this.bindWindow();
+    this.startLoop();
   }
-  if (bonus.seed && Math.random() < bonus.chance) {
-    state.seeds[bonus.seed] += 1;
-    ui.toast(`Found a ${bonus.seed}seed`, "gold");
-  }
-}
 
-function breakOnce() {
-  if (state.mode !== "play" || player.frozen) return;
-  const hit = player.breakTarget();
-  if (!hit) return;
-  if (hit.protected) {
-    audio.dig("heartwood");
-    ui.toast("Heartwood is bound to the Heart Tree — it cannot be broken", "bad");
-    return;
+  buildHighlight() {
+    const geometry = new THREE.BoxGeometry(1.005, 1.005, 1.005);
+    const edges = new THREE.EdgesGeometry(geometry);
+    this.highlight = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.85 }));
+    this.highlight.visible = false;
+    this.scene.add(this.highlight);
+    this.highlightGeo = geometry;
+    this.highlightEdges = edges;
   }
-  const def = BLOCKS[hit.id];
-  if (!def) return;
-  state.mined += 1;
-  if (def.drop) addItem(def.drop.item, def.drop.count);
-  applyBonus(def);
-  audio.dig(def.key);
-  particles.emit({
-    kind: "burst",
-    x: hit.x + 0.5,
-    y: hit.y + 0.5,
-    z: hit.z + 0.5,
-    color: def.spark,
-    count: 14,
-    spread: 0.55,
-    rise: 2.2,
-  });
-  world.refresh();
-}
 
-function placeOnce() {
-  if (state.mode !== "play" || player.frozen) return;
-  const key = HOTBAR[state.slot];
-  const def = BLOCK_BY_KEY[key];
-  const have = state.inventory.blocks[key] ?? 0;
-  if (have <= 0) {
-    ui.toast(`No ${def.label.toLowerCase()} left — plant a seed and grow more`, "bad");
-    return;
+  bindInput() {
+    this.input.on({
+      mine: () => this.mine(),
+      place: () => this.place(),
+      plant: () => this.interact(),
+      water: () => this.water(),
+      hotbar: (slot) => {
+        this.player.selected = slot;
+      },
+      pause: () => this.togglePause(),
+      unlock: () => {
+        if (this.state === 'play') this.togglePause(true);
+      },
+      restart: () => {
+        if (this.state === 'over' || this.state === 'play') this.restart();
+      },
+    });
+
+    this.canvas.addEventListener('pointerdown', (event) => {
+      if (this.state !== 'play') return;
+      if (event.button === 0) this.mouseDown.left = true;
+      if (event.button === 2) this.mouseDown.right = true;
+      this.holdMine = 0.28;
+      this.holdPlace = 0.22;
+    });
+    window.addEventListener('pointerup', () => {
+      this.mouseDown.left = false;
+      this.mouseDown.right = false;
+    });
+
+    this.ui.el.startButton.addEventListener('click', () => this.start());
+    this.ui.el.resumeButton.addEventListener('click', () => this.togglePause(false));
+    this.ui.el.restartButton.addEventListener('click', () => this.restart());
+    this.ui.el.endRestart.addEventListener('click', () => this.restart());
   }
-  const placed = player.placeTarget(def.id);
-  if (!placed) return;
-  state.inventory.blocks[key] = have - 1;
-  audio.place();
-  particles.emit({
-    kind: "spark",
-    x: placed.x + 0.5,
-    y: placed.y + 0.3,
-    z: placed.z + 0.5,
-    color: def.spark,
-    count: 5,
-    spread: 0.35,
-    rise: 1.2,
-  });
-  world.refresh();
-}
 
-function plantOrFeed() {
-  if (state.mode !== "play" || player.frozen) return;
-  const eye = player.eyePosition();
-  if (growth.nearHeart(eye)) {
-    if (!growth.heart.planted) {
-      growth.plantHeart();
-      ui.toast("Heartseed planted at the heartstone — feed it 8 sunspores", "gold");
+  bindWindow() {
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    });
+    window.addEventListener('blur', () => this.input.setEnabled(false));
+  }
+
+  start() {
+    if (this.state === 'play') return;
+    this.audio.init();
+    this.audio.resume();
+    this.audio.pad && this.audio.setTension(0);
+    this.state = 'play';
+    this.frozen = false;
+    this.ui.hideTitle();
+    this.ui.hideEnd();
+    this.ui.hidePause();
+    this.input.setEnabled(true);
+    this.input.requestLock();
+    this.ui.toast('Break loam for seeds, press E to plant, Q to water with dew', 5);
+  }
+
+  togglePause(force) {
+    if (this.state !== 'play' && this.state !== 'paused') return;
+    const paused = typeof force === 'boolean' ? force : this.state === 'play';
+    if (paused) {
+      this.state = 'paused';
+      this.ui.showPause();
+      this.input.setEnabled(false);
+    } else {
+      this.state = 'play';
+      this.ui.hidePause();
+      this.input.setEnabled(true);
+      this.input.requestLock();
+    }
+  }
+
+  restart() {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('seed')) url.searchParams.set('seed', String(seed));
+    url.searchParams.delete('shot');
+    window.location.href = url.toString();
+  }
+
+  hudState() {
+    return {
+      sunspores: this.sunsporesCollected,
+      seeds: this.player.seeds,
+      dew: this.player.dew,
+      plants: this.growth.count(),
+      lives: this.player.lives,
+      timeLeft: this.timeLeft,
+      dayLength: this.dayLength,
+      selected: this.player.selected,
+      inventory: this.player.inventory,
+      heartseed: this.player.heartseed,
+      heartPlanted: this.world.heart.planted,
+      heartBloomed: this.world.heart.bloomed,
+      heartFed: this.world.heart.fed,
+      feedNeed: HEART_FEED,
+    };
+  }
+
+  stats(reason) {
+    const elapsed = Math.max(0, this.dayLength - this.timeLeft);
+    const minutes = Math.floor(elapsed / 60);
+    const seconds = Math.floor(elapsed % 60);
+    return {
+      reason,
+      sunspores: this.sunsporesCollected,
+      planted: this.player.planted,
+      watered: this.player.watered,
+      mined: this.player.mined,
+      placed: this.player.placed,
+      time: `${minutes}:${String(seconds).padStart(2, '0')}`,
+      lives: this.player.lives,
+    };
+  }
+
+  mine() {
+    if (this.state !== 'play' || this.frozen) return;
+    const hit = this.player.mine();
+    if (!hit) return;
+    if (hit.protected) {
+      this.ui.toast('The heartstone is rooted to the island.');
       return;
     }
-    if (!growth.heart.bloomed) {
-      if (state.spores >= SPORES_TO_FEED) {
-        state.spores -= SPORES_TO_FEED;
-        growth.bloomHeart();
-        state.mode = "bloom";
-        state.winIn = 1.9;
-        player.frozen = true;
-        ui.toast("The Heartseed drinks the sunspores…", "gold");
+    const color = blockColor(hit.kind);
+    this.particles.burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, color, 10, { life: 0.55 });
+    this.audio.dig(hit.kind);
+
+    if (hit.kind === B.LOAM) {
+      this.player.addBlock(B.LOAM, 1);
+      this.player.seeds += 1;
+      this.ui.toast('Loam dug — a seed fell loose', 1.5);
+    } else if (hit.kind === B.MOSSROCK) {
+      this.player.addBlock(B.MOSSROCK, 1);
+    } else if (hit.kind === B.BLOOMSTONE) {
+      this.player.addBlock(B.BLOOMSTONE, 1);
+      this.player.seeds += 1;
+    } else if (hit.kind === B.SKYSTONE) {
+      this.player.addBlock(B.SKYSTONE, 1);
+    } else if (hit.kind === B.HEARTWOOD) {
+      this.player.addBlock(B.HEARTWOOD, 1);
+    } else if (hit.kind === B.CLOUDWOOD) {
+      const yieldFromPlant = this.growth.harvestYield(hit.x, hit.y, hit.z);
+      if (yieldFromPlant) {
+        this.player.addBlock(B.CLOUDWOOD, yieldFromPlant.blocks);
+        this.player.seeds += yieldFromPlant.seeds;
+        this.audio.harvest();
+        this.ui.toast(`Grown cloudwood harvested: +${yieldFromPlant.blocks} blocks, +1 seed`, 2);
       } else {
-        ui.toast(`The Heartseed needs ${SPORES_TO_FEED - state.spores} more sunspores`, "bad");
+        this.player.addBlock(B.CLOUDWOOD, 1);
       }
-    }
-    return;
-  }
-
-  const kind = state.seedKind;
-  if ((state.seeds[kind] ?? 0) <= 0) {
-    ui.toast(`No ${kind}seeds left — mine bloomstone or loam for more`, "bad");
-    return;
-  }
-  const res = growth.plantAt(player.target, kind);
-  if (!res.ok) {
-    ui.toast(res.reason, "bad");
-    return;
-  }
-  state.seeds[kind] -= 1;
-  audio.plant();
-  ui.toast(`${kind === "cloud" ? "Cloud" : "Bloom"}seed planted — E again won't help; Q waters it`, "");
-}
-
-function water() {
-  if (state.mode !== "play" || player.frozen) return;
-  if (state.dew <= 0) {
-    ui.toast("No dew left — harvest glowcaps for more", "bad");
-    return;
-  }
-  const plant = growth.waterAt(player.eyePosition(), player.aimDirection());
-  if (!plant) {
-    ui.toast("Aim at a growing seed (within 5 blocks) to water it", "bad");
-    return;
-  }
-  state.dew -= 1;
-  audio.water();
-  ui.toast("Watered: the rest of its growth is halved", "spore");
-}
-
-function handlePresses() {
-  for (const code of input.takePresses()) {
-    if (code === "KeyM") {
-      toggleMute();
-      continue;
-    }
-    if (code === "KeyR") {
-      resetRun();
-      input.requestLock();
-      continue;
-    }
-    if (code === "Escape") {
-      if (state.mode === "play") pauseGame();
-      else if (state.mode === "paused") resumeGame();
-      continue;
-    }
-    if (state.mode !== "play") continue;
-    if (code.startsWith("Digit")) {
-      const n = Number(code.slice(5));
-      if (n >= 1 && n <= HOTBAR.length) state.slot = n - 1;
-    } else if (code === "KeyE") plantOrFeed();
-    else if (code === "KeyQ") water();
-    else if (code === "KeyF") {
-      state.seedKind = state.seedKind === "cloud" ? "bloom" : "cloud";
-      ui.toast(`Planting ${state.seedKind}seeds`, "");
+    } else if (hit.kind === B.LEAFBLOOM) {
+      this.player.seeds += 1;
+    } else if (hit.kind === B.GLOWCAP) {
+      this.player.dew += 1;
+      this.player.sunspores += 1;
+      this.sunsporesCollected = Math.min(SUNSPORE_GOAL, this.sunsporesCollected + 1);
+      this.audio.pickup();
+      this.particles.sparkle(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5, new THREE.Color('#b6fff0'), 8);
+      this.ui.toast(`Glowcap cut: +1 sunspore, +1 dew (${this.sunsporesCollected}/${SUNSPORE_GOAL})`, 2.4);
     }
   }
-  const wheel = input.takeWheel();
-  if (wheel !== 0 && state.mode === "play") {
-    state.slot = (state.slot + wheel + HOTBAR.length) % HOTBAR.length;
-  }
-}
 
-function promptFor() {
-  const eye = player.eyePosition();
-  if (growth.nearHeart(eye)) return growth.heartPrompt(eye);
-  if (player.target) {
-    const hit = player.target;
-    if (hit.id === B.LOAM && (state.seeds[state.seedKind] ?? 0) > 0) {
-      return `E  plant ${state.seedKind}seed  ·  Q  water`;
+  place() {
+    if (this.state !== 'play' || this.frozen) return;
+    if (this.nearHeart() && this.player.selected === 4) {
+      this.interact();
+      return;
     }
-    if (hit.id === B.GLOWCAP) return "Left click — crack the glowcap for a sunspore + dew";
-  }
-  if (state.dew > 0) {
-    const near = growth.plants.some((p) => !p.done && !p.watered && Math.hypot(p.x + 0.5 - eye.x, p.z + 0.5 - eye.z) < 4.5);
-    if (near) return "Q  water this seedbed with dew";
-  }
-  return null;
-}
-
-function updateHud(force = false) {
-  state.hudT += STEP;
-  if (!force && state.hudT < 0.1) return;
-  state.hudT = 0;
-  const prompt = promptFor();
-  ui.update({
-    spores: state.spores,
-    seeds: state.seeds,
-    dew: state.dew,
-    lives: state.lives,
-    timeLeft: state.timeLeft,
-    dayLength: DAY_SECONDS,
-    inventory: state.inventory,
-    slot: state.slot,
-    seedKind: state.seedKind,
-    heartPlanted: growth.heart.planted,
-    heartBloomed: growth.heart.bloomed,
-    prompt,
-    growHint: Boolean(prompt && (prompt.startsWith("E") || prompt.startsWith("Q"))),
-  });
-}
-
-function update(dt) {
-  state.breakCooldown = Math.max(0, state.breakCooldown - dt);
-  state.placeCooldown = Math.max(0, state.placeCooldown - dt);
-
-  if (state.mode === "title") {
-    state.titleTime += dt;
-    const t = state.titleTime * 0.09;
-    camera.position.set(Math.sin(t) * 33, 19 + Math.sin(t * 1.7) * 1.4, Math.cos(t) * 30);
-    camera.lookAt(0, 3.2, 2);
-    sky.update(0.82, dt);
-    particles.update(dt);
-    return;
+    const kind = HOTBAR[this.player.selected];
+    const placed = this.player.place(kind);
+    if (!placed) {
+      if (kind === B.HEARTWOOD) this.ui.toast('Use E at the heartstone to plant the Heartseed', 2.2);
+      return;
+    }
+    this.audio.place();
+    this.particles.burst(placed.x + 0.5, placed.y + 0.5, placed.z + 0.5, blockColor(kind), 4, { life: 0.35, gravity: 8 });
   }
 
-  if (state.mode === "paused" || state.mode === "win" || state.mode === "lose") {
-    sky.update(state.timeLeft / DAY_SECONDS, 0);
-    particles.update(0);
-    return;
+  water() {
+    if (this.state !== 'play' || this.frozen) return;
+    if (this.player.dew <= 0) {
+      this.ui.toast('No dew — cut a glowcap crystal to fill your dew sac', 2.4);
+      return;
+    }
+    const target = this.growth.targetNear(this.player.eyePosition(), this.player.lookDirection(), 5.5);
+    if (!target) {
+      this.ui.toast('Aim at a seedbed to water it', 1.8);
+      return;
+    }
+    if (!this.growth.water(target)) {
+      this.ui.toast('That seed has already been watered', 1.8);
+      return;
+    }
+    this.player.dew -= 1;
+    this.player.watered += 1;
+    this.audio.water();
+    this.particles.sparkle(target.x + 0.5, target.y + 0.9, target.z + 0.5, new THREE.Color('#9ff0ff'), 9);
+    this.ui.toast('Dew watered the seed — growth time halved', 2.4);
   }
 
-  if (state.mode === "play") {
-    if (state.respawnIn > 0) {
-      state.respawnIn -= dt;
-      if (state.respawnIn <= 0) {
-        player.reset();
-        player.frozen = false;
-        ui.fade(false);
-        ui.toast("You wake at camp, a life lighter", "bad");
-      }
-    } else if (!player.frozen) {
-      state.timeLeft -= dt;
-      player.update(dt, input, true);
-      growth.update(dt, true);
-      world.refresh();
+  nearHeart() {
+    const heart = this.world.heart;
+    const eye = this.player.eyePosition();
+    return Math.hypot(heart.x + 0.5 - eye.x, heart.y + 0.5 - eye.y, heart.z + 0.5 - eye.z) < 7;
+  }
 
-      if (input.left && state.breakCooldown <= 0) {
-        breakOnce();
-        state.breakCooldown = 0.24;
-      }
-      if (input.right && state.placeCooldown <= 0) {
-        placeOnce();
-        state.placeCooldown = 0.3;
-      }
+  /** E: plant a seed on loam, or plant/feed the Heartseed at the heartstone. */
+  interact() {
+    if (this.state !== 'play' || this.frozen) return;
+    const heart = this.world.heart;
+    const hit = this.world.raycast(this.player.eyePosition(), this.player.lookDirection(), PLAYER.reach);
+    const aimHeart = hit && hit.x === heart.x && hit.y === heart.y && hit.z === heart.z;
 
-      if (player.position.y < -27) {
-        state.lives -= 1;
-        audio.fall();
-        ui.shake();
-        ui.fade(true);
-        if (state.lives <= 0) {
-          window.setTimeout(() => loseRun("Swallowed by the drift"), 320);
-          player.frozen = true;
-        } else {
-          state.respawnIn = 0.95;
-          player.frozen = true;
+    if (aimHeart || (this.nearHeart() && this.player.selected === 4)) {
+      if (!heart.planted) {
+        if (this.player.heartseed <= 0) {
+          this.ui.toast('You have no Heartseed', 2);
+          return;
         }
-      }
-
-      if (state.timeLeft <= 0) {
-        state.timeLeft = 0;
-        loseRun("Dusk swallowed the islands");
-      } else if (state.timeLeft < state.warned) {
-        if (state.warned > 30 && state.timeLeft < 60) {
-          state.warned = 30;
-          audio.heartbeat();
-          ui.toast("A minute of light left — feed the Heartseed", "bad");
-        } else if (state.timeLeft < 30) {
-          state.warned = 0;
-        }
-      }
-    }
-  } else if (state.mode === "bloom") {
-    state.winIn -= dt;
-    player.update(dt, input, false);
-    growth.update(dt, true);
-    world.refresh();
-    if (state.winIn <= 0) finishWin();
-  }
-
-  const ratio = state.timeLeft / DAY_SECONDS;
-  sky.update(ratio, dt);
-  audio.setDusk(ratio);
-  particles.update(dt);
-  particles.setDusk(ratio);
-  updateHud();
-}
-
-function render() {
-  renderer.render(scene, camera);
-}
-
-function resize() {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-}
-window.addEventListener("resize", resize);
-
-canvas.addEventListener("mousedown", () => {
-  if (runningShot) return;
-  if (state.mode === "play" && !input.isLocked()) input.requestLock();
-});
-
-input.onLockChange((locked) => {
-  if (locked || runningShot) return;
-  if (state.mode === "play" && !player.frozen) pauseGame();
-});
-
-function frame(now) {
-  requestAnimationFrame(frame);
-  const dt = Math.min((now - frame.last) / 1000 || 0, 0.1);
-  frame.last = now;
-  handlePresses();
-  if (state.mode === "play" && input.isLocked()) {
-    const mouse = input.consumeMouse();
-    if (mouse.dx || mouse.dy) player.addLook(mouse.dx, mouse.dy);
-  } else {
-    input.consumeMouse();
-  }
-  update(dt);
-  render();
-}
-frame.last = performance.now();
-
-const debugActions = {
-  startGame: startFromTitle,
-  resetRun,
-  breakOnce,
-  placeOnce,
-  plantOrFeed,
-  water,
-  pauseGame,
-  resumeGame,
-  tick(seconds) {
-    const steps = Math.max(1, Math.ceil(seconds / STEP));
-    for (let i = 0; i < steps; i += 1) update(STEP);
-  },
-};
-
-function boot() {
-  if (shotName) {
-    runningShot = true;
-    ui.setHudVisible(false);
-    ui.clearScreen();
-    const shot = stageShot(shotName, {
-      THREE, scene, camera, renderer, world, sky, player, growth, particles, ui, state, seed,
-    }) ?? {};
-    let painted = 0;
-    function shotFrame() {
-      painted += 1;
-      sky.update(shot.dayRatio ?? 0.8, 0.016);
-      particles.update(0.016);
-      renderer.render(scene, camera);
-      if (painted >= 3) {
-        window.__shotReady = true;
+        heart.planted = true;
+        this.player.heartseed -= 1;
+        this.buildHeartSprout();
+        this.audio.plant();
+        this.particles.sparkle(heart.x + 0.5, heart.y + 1, heart.z + 0.5, new THREE.Color('#ffc9d4'), 14);
+        this.ui.toast('Heartseed planted — feed it 8 sunspores with E', 4);
         return;
       }
-      requestAnimationFrame(shotFrame);
+      if (!heart.bloomed) {
+        if (this.player.sunspores >= HEART_FEED) {
+          heart.fed = HEART_FEED;
+          this.feedHeart();
+        } else {
+          this.ui.toast(`The Heartseed needs ${HEART_FEED} sunspores — you hold ${this.player.sunspores}`, 3);
+        }
+        return;
+      }
     }
-    requestAnimationFrame(shotFrame);
-    window.__verdant = { world, player, growth, state, scene, renderer, camera, seed, shot: shotName, actions: debugActions };
-    return;
+
+    // Ordinary seed planting.
+    if (hit && hit.kind === B.LOAM) {
+      const above = this.world.get(hit.x, hit.y + 1, hit.z);
+      if (this.player.seeds <= 0) {
+        this.ui.toast('No seeds — break loam or leafbloom to find more', 2.4);
+        return;
+      }
+      if (above !== B.AIR) {
+        this.ui.toast('Clear the space above the loam first', 2);
+        return;
+      }
+      const plant = this.growth.plant(hit.x, hit.y, hit.z);
+      if (!plant) {
+        this.ui.toast('That seedbed is already sown', 2);
+        return;
+      }
+      this.player.seeds -= 1;
+      this.player.planted += 1;
+      this.audio.plant();
+      this.particles.sparkle(hit.x + 0.5, hit.y + 1.2, hit.z + 0.5, new THREE.Color('#c9f39a'), 7);
+      return;
+    }
+    this.ui.toast('Aim at loam to plant a seed, or at the heartstone', 2.2);
   }
 
-  ui.showTitle(seed, startFromTitle);
-  ui.setHudVisible(false);
-  window.__verdant = { world, player, growth, state, scene, renderer, camera, seed, actions: debugActions };
-  requestAnimationFrame(frame);
+  buildHeartSprout() {
+    const heart = this.world.heart;
+    const group = new THREE.Group();
+    group.position.set(heart.x + 0.5, heart.y + 1, heart.z + 0.5);
+    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.1, 0.22), this.world.growthMaterials.stem);
+    stem.position.y = 0.55;
+    const bud = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.5, 0.55), this.world.growthMaterials.bud);
+    bud.position.y = 1.2;
+    const glow = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), new THREE.MeshBasicMaterial({ color: '#ffd7e2' }));
+    glow.position.y = 1.6;
+    group.add(stem, bud, glow);
+    this.scene.add(group);
+    this.heartSprout = group;
+  }
+
+  feedHeart() {
+    if (this.heartSprout) {
+      this.scene.remove(this.heartSprout);
+      this.heartSprout = null;
+    }
+    this.player.sunspores -= HEART_FEED;
+    this.world.bloomHeart();
+    const heart = this.world.heart;
+    for (let i = 0; i < 5; i += 1) {
+      this.particles.sparkle(
+        heart.x + 0.5 + (Math.random() - 0.5) * 5,
+        heart.y + 2 + Math.random() * 6,
+        heart.z + 0.5 + (Math.random() - 0.5) * 5,
+        new THREE.Color(i % 2 ? '#ffd7e2' : '#c9f39a'),
+        10,
+      );
+    }
+    this.audio.bloom();
+    this.won = true;
+    this.state = 'won';
+    this.winTimer = 1.7;
+    this.input.setEnabled(false);
+    this.ui.update(this.hudState(), 0);
+  }
+
+  lose(reason) {
+    this.state = 'over';
+    this.input.setEnabled(false);
+    this.audio.wither();
+    this.ui.showEnd('lose', this.stats(reason));
+  }
+
+  update(dt) {
+    if (this.state === 'play' && !this.frozen) {
+      this.player.update(dt, this.input);
+      const events = this.growth.update(dt);
+      for (const plant of events.grew) {
+        this.particles.sparkle(plant.x + 0.5, plant.y + 1.2, plant.z + 0.5, new THREE.Color('#b6f39a'), 5);
+        this.audio.grow();
+      }
+      for (const plant of events.matured) {
+        this.particles.sparkle(plant.x + 0.5, plant.y + 2, plant.z + 0.5, new THREE.Color('#e7d8bd'), 10);
+        this.ui.toast('A seed grew into cloudwood — cut it for blocks', 2.2);
+      }
+      if (events.matured.length > 0) this.audio.harvest();
+
+      // Held mouse buttons repeat, so bridging and digging feel continuous.
+      this.holdMine -= dt;
+      this.holdPlace -= dt;
+      if (this.mouseDown.left && this.holdMine <= 0) {
+        this.mine();
+        this.holdMine = 0.24;
+      }
+      if (this.mouseDown.right && this.holdPlace <= 0) {
+        this.place();
+        this.holdPlace = 0.2;
+      }
+
+      // Falling out of the world costs a life.
+      if (this.player.isFalling()) {
+        const lives = this.player.fall();
+        this.ui.flash();
+        this.audio.hurt();
+        this.particles.burst(this.player.position.x, this.player.position.y + 1, this.player.position.z, new THREE.Color('#ffb3c1'), 14);
+        if (lives <= 0) {
+          this.lose('fall');
+        } else {
+          this.player.respawn();
+          this.ui.toast(`The void caught you — ${lives} ${lives === 1 ? 'life' : 'lives'} left`, 3);
+        }
+      }
+
+      // The dusk clock.
+      this.timeLeft -= dt;
+      if (this.timeLeft <= 0) {
+        this.timeLeft = 0;
+        this.lose('dusk');
+      }
+      this.ui.update(this.hudState(), dt);
+    } else if (this.state === 'won') {
+      this.player.syncCamera(0);
+      this.winTimer -= dt;
+      if (this.winTimer <= 0 && this.ui.el.end.classList.contains('hidden')) {
+        this.ui.showEnd('win', this.stats('win'));
+      }
+    }
+
+    // Sky, particles and the target highlight always animate.
+    const dusk = Math.min(1, Math.max(0, (1 - this.timeLeft / this.dayLength - 0.35) / 0.65));
+    this.sky.update(dt, this.state === 'over' ? 1 : dusk);
+    this.audio.setTension(dusk);
+    this.particles.update(dt);
+
+    if (this.frozen) this.player.syncCamera(0);
+
+    if (this.state === 'play' && !this.frozen) {
+      const hit = this.world.raycast(this.player.eyePosition(), this.player.lookDirection(), PLAYER.reach);
+      this.highlight.visible = !!hit;
+      if (hit) this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+    } else {
+      this.highlight.visible = false;
+    }
+    this.world.update();
+    this.camera.updateMatrixWorld();
+  }
+
+  /** One simulation + render step. Called from rAF, the watchdog, or a test tick. */
+  step(dtOverride) {
+    this.lastStepAt = performance.now();
+    const dt = dtOverride ?? Math.min(0.05, this.clock.getDelta());
+    this.update(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.frames += 1;
+    if (this.shotMode && !this.shotReadyDone && this.frames >= 3) {
+      this.shotReadyDone = true;
+      window.__shotReady = true;
+    }
+  }
+
+  startLoop() {
+    this.lastStepAt = performance.now();
+    this.renderer.setAnimationLoop(() => this.step());
+    // Headless and background tabs can throttle requestAnimationFrame to a stop;
+    // this watchdog keeps the world (and screenshots) advancing either way.
+    setInterval(() => {
+      if (performance.now() - this.lastStepAt > 140) this.step();
+    }, 80);
+  }
+
+  /** Automation surface used by tools/playtest.mjs; harmless for players. */
+  api() {
+    return {
+      start: () => this.start(),
+      seed,
+      state: () => this.state,
+      snapshot: () => ({
+        state: this.state,
+        lives: this.player.lives,
+        sunspores: this.sunsporesCollected,
+        held: this.player.sunspores,
+        seeds: this.player.seeds,
+        dew: this.player.dew,
+        plants: this.growth.count(),
+        heartPlanted: this.world.heart.planted,
+        heartBloomed: this.world.heart.bloomed,
+        mined: this.player.mined,
+        placed: this.player.placed,
+        timeLeft: this.timeLeft,
+        position: { x: this.player.position.x, y: this.player.position.y, z: this.player.position.z },
+        shot: this.shotMode,
+      }),
+      teleport: (x, y, z, yaw = 0, pitch = 0) => {
+        this.player.position.set(x, y, z);
+        this.player.velocity.set(0, 0, 0);
+        this.player.yaw = yaw;
+        this.player.pitch = pitch;
+      },
+      setTimeLeft: (v) => {
+        this.timeLeft = v;
+      },
+      give: (kind, amount) => this.player.addBlock(kind, amount),
+      giveSunspores: (n) => {
+        this.player.sunspores = n;
+        this.sunsporesCollected = Math.min(SUNSPORE_GOAL, n);
+      },
+      mine: () => this.mine(),
+      place: () => this.place(),
+      interact: () => this.interact(),
+      water: () => this.water(),
+      select: (slot) => {
+        this.player.selected = slot;
+      },
+      heart: () => ({ ...this.world.heart }),
+      surfaceY: (x, z) => this.world.surfaceY(Math.round(x), Math.round(z)),
+      findBlock: (kind) => {
+        const w = this.world;
+        for (let y = 70; y >= 0; y -= 1) {
+          for (let z = -40; z <= 74; z += 1) {
+            for (let x = -62; x <= 82; x += 1) {
+              if (w.get(x, y, z) === kind) return { x, y, z };
+            }
+          }
+        }
+        return null;
+      },
+      setDew: (n) => {
+        this.player.dew = n;
+      },
+      plantAt: (x, y, z) => {
+        const p = this.growth.plant(x, y, z);
+        return p ? true : false;
+      },
+      bloomHeart: () => this.feedHeart(),
+      advance: (seconds = 0.5, dt = 0.1) => {
+        const steps = Math.max(1, Math.round(seconds / dt));
+        for (let i = 0; i < steps; i += 1) this.step(dt);
+        return this.frames;
+      },
+    };
+  }
 }
 
-boot();
+window.addEventListener('error', (event) => {
+  window.__bootError = event.message;
+});
+
+const game = new Game();
+window.__game = game.api();
+if (shotName) {
+  const applied = applyShot(game, shotName);
+  if (applied) {
+    game.state = applied === 'title' ? 'title' : applied === 'win' ? 'won' : 'play';
+    game.input.setEnabled(false);
+    if (applied === 'title') game.ui.showTitle();
+    else game.ui.hideTitle();
+  }
+}
+window.__verdant = game;
