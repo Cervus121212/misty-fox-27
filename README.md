@@ -1,5 +1,9 @@
 # Verdant Drift 🌱
 
+[![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![rank](https://make.fun/badge/make-minecraft-01/Cervus121212/misty-fox-27/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![reward](https://make.fun/badge/make-minecraft-01/Cervus121212/misty-fox-27/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+
 **A first-person voxel sky-garden where you don't mine your way up — you grow it.**
 
 [![made for make.fun](https://img.shields.io/badge/make.fun-voxel%20sandbox-a8e66f?style=flat-square)](https://make.fun)
