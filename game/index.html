@@ -1,112 +1,54 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Verdant Drift — grow a world above the void</title>
-  <meta name="description" content="A voxel sky-garden sandbox: plant seeds that grow into blocks, bridge three floating islands and grow the Heart Tree before dusk." />
-  <link rel="stylesheet" href="./style.css" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verdant Drift</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#000;font-family:sans-serif;}
+  #canvas{display:block;width:100vw;height:100vh;}
+  #title{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(10,20,40,0.85);color:#e8ffe8;z-index:10;}
+  #title h1{font-size:3rem;margin:0;}
+  #title p{max-width:600px;text-align:center;opacity:0.9;}
+  #title button{margin-top:20px;padding:12px 24px;font-size:1.1rem;cursor:pointer;}
+  #hud{position:fixed;top:12px;left:12px;color:#fff;text-shadow:0 0 4px #000;z-index:5;display:none;}
+  #hud div{margin:4px 0;}
+  #crosshair{position:fixed;top:50%;left:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border:2px solid #fff;border-radius:50%;z-index:5;display:none;pointer-events:none;}
+  #timerbarwrap{position:fixed;top:12px;right:12px;width:200px;height:14px;background:rgba(0,0,0,0.5);border:1px solid #fff;z-index:5;display:none;}
+  #timerbar{height:100%;width:100%;background:linear-gradient(90deg,#6fd,#f96);}
+  #overlay{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,0.7);color:#fff;z-index:20;}
+  #overlay h2{font-size:2.5rem;margin:0;}
+  #goal{position:fixed;bottom:12px;left:12px;color:#fff;text-shadow:0 0 4px #000;z-index:5;display:none;}
+</style>
 </head>
 <body>
-  <div id="app"></div>
-
-  <div id="loading" class="loading"><span>seeding the islands…</span></div>
-
-  <div id="hud" class="hidden">
-    <div class="hud-top">
-      <div class="panel spore-panel">
-        <div class="label">sunspores</div>
-        <div class="value" id="spore-count">0 / 12</div>
-        <div class="meter"><i id="spore-meter"></i></div>
-      </div>
-
-      <div class="panel goal-panel">
-        <div class="label">the promise</div>
-        <div id="goal-line">Grow the Heart Tree before dusk</div>
-        <div id="heart-line">Heart Tree: seed not planted</div>
-      </div>
-
-      <div class="panel dusk-panel">
-        <div class="label">dusk</div>
-        <div class="timer"><i id="timer-fill"></i></div>
-        <div id="timer-label">dusk in 7:00</div>
-        <div class="pips">
-          <div id="lives" class="lives"></div>
-          <div id="dew-line">dew <b id="dew-count">2</b></div>
-        </div>
-      </div>
-    </div>
-
-    <div id="crosshair"></div>
-    <div class="bottom-stack">
-      <div id="hint" class="hint"></div>
-      <div id="toast" class="toast"></div>
-      <div id="selected-kind" class="hidden">Loam</div>
-      <div id="hotbar" class="hotbar"></div>
-    </div>
-
-    <button id="pause-btn" class="corner-btn pause-btn" title="Pause (Esc)">Pause</button>
-    <button id="mute-btn" class="corner-btn mute-btn" title="Toggle sound">Sound on</button>
-  </div>
-
-  <div id="dusk-vignette" class="dusk-vignette"></div>
-
-  <section id="title-screen" class="overlay title-overlay">
-    <div class="title-card">
-      <div class="eyebrow">make-minecraft-01 · seedgrowth voxel garden</div>
-      <h1>VERDANT <span>DRIFT</span></h1>
-      <p class="tagline">
-        Three islands drift above the void. Mining alone will never be enough —
-        plant seeds, tend the saplings, bridge the gaps, and grow the Heart Tree before dusk.
-      </p>
-      <button id="start-btn" class="primary-btn">Enter the drift</button>
-      <div class="controls">
-        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>move</span></div>
-        <div><kbd>mouse</kbd><span>look</span><kbd>space</kbd><span>jump</span></div>
-        <div><kbd>left click</kbd><span>break / harvest</span><kbd>right click</kbd><span>place</span></div>
-        <div><kbd>E</kbd><span>plant seed</span><kbd>Q</kbd><span>water with dew</span></div>
-        <div><kbd>1–5</kbd><span>hotbar</span><kbd>R</kbd><span>restart</span><kbd>esc</kbd><span>pause</span></div>
-      </div>
-      <p class="footnote">Seedgrowth twist: every building block can be grown. Farms, not mines, are the engine.</p>
-    </div>
-  </section>
-
-  <section id="pause-screen" class="overlay pause-overlay hidden">
-    <div class="card">
-      <h2>Still air</h2>
-      <p>The drift waits. Your islands, saplings and dusk clock are on hold.</p>
-      <button id="resume-btn" class="primary-btn">Back to the garden</button>
-      <p class="small">Esc or R also continues / restarts</p>
-    </div>
-  </section>
-
-  <section id="win-screen" class="overlay win-overlay hidden">
-    <div class="card win-card">
-      <div class="eyebrow">the islands hold</div>
-      <h2>The Heart Tree Blooms</h2>
-      <p>Sunspores light the canopy and the dusk turns back. Every island breathes again.</p>
-      <div id="win-stats" class="stats"></div>
-      <button id="win-restart" class="primary-btn">Drift again (R)</button>
-    </div>
-  </section>
-
-  <section id="wither-screen" class="overlay wither-overlay hidden">
-    <div class="card wither-card">
-      <div class="eyebrow">the drift goes quiet</div>
-      <h2>The Garden Withers</h2>
-      <p id="wither-reason">Dusk has swallowed the islands.</p>
-      <div id="wither-stats" class="stats"></div>
-      <button id="wither-restart" class="primary-btn">Try the drift again (R)</button>
-    </div>
-  </section>
-
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "./vendor/three.min.js"
-      }
-    }
-  </script>
-  <script type="module" src="./src/main.js"></script>
+<canvas id="canvas"></canvas>
+<div id="title">
+  <h1>Verdant Drift</h1>
+  <p>A voxel sky-garden where you plant seeds that grow into blocks. Grow the Heart Tree before dusk.</p>
+  <p>WASD move · mouse look · Space jump · LMB break · RMB place · E plant · Q water · R restart</p>
+  <button id="playBtn">Play</button>
+</div>
+<div id="hud">
+  <div id="sunspores">Sunspores: 0/12</div>
+  <div id="seeds">Seeds: 0</div>
+  <div id="lives">Lives: ♥♥♥</div>
+</div>
+<div id="timerbarwrap"><div id="timerbar"></div></div>
+<div id="crosshair"></div>
+<div id="goal">Grow the Heart Tree before dusk</div>
+<div id="overlay">
+  <h2 id="ovTitle"></h2>
+  <p id="ovSub"></p>
+  <p>Press R to restart</p>
+</div>
+<script type="module" src="./src/main.js"></script>
+<script>
+  document.getElementById('playBtn').addEventListener('click', () => {
+    const g = window.__game;
+    if (g) { g.startGame(); }
+  });
+</script>
 </body>
 </html>

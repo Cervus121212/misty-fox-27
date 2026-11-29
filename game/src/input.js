@@ -1,122 +1,53 @@
-// Keyboard + mouse input, pointer lock and the action map. The game reacts to
-// held mouse buttons with its own cooldowns, so bridging feels steady.
-
 export class Input {
-  constructor(canvas, handlers = {}) {
+  constructor(canvas) {
     this.canvas = canvas;
-    this.handlers = {
-      onBreak: () => {},
-      onPlace: () => {},
-      onPlant: () => {},
-      onWater: () => {},
-      onSelect: () => {},
-      onRestart: () => {},
-      onPause: () => {},
-      onLook: () => {},
-      onLockChange: () => {},
-      ...handlers,
-    };
-    this.keys = new Set();
-    this.held = { left: false, right: false };
-    this.locked = false;
-    this.enabled = true;
-    this.bind();
-  }
-
-  get forward() { return this.keys.has('KeyW'); }
-  get back() { return this.keys.has('KeyS'); }
-  get left() { return this.keys.has('KeyA'); }
-  get right() { return this.keys.has('KeyD'); }
-  get jump() { return this.keys.has('Space'); }
-
-  bind() {
+    this.keys = {};
+    this.jumpQueued = false;
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+    this.leftClick = false;
+    this.rightClick = false;
+    this.plant = false;
+    this.water = false;
+    this.restart = false;
+    this.pause = false;
+    this.hotbar = 1;
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
-      if (e.repeat) return;
-      this.keys.add(e.code);
-      if (!this.enabled) return;
-
-      switch (e.code) {
-        case 'KeyE': this.handlers.onPlant(); break;
-        case 'KeyQ': this.handlers.onWater(); break;
-        case 'KeyR': this.handlers.onRestart(); break;
-        case 'Escape': this.handlers.onPause(); break;
-        case 'Digit1': this.handlers.onSelect(0); break;
-        case 'Digit2': this.handlers.onSelect(1); break;
-        case 'Digit3': this.handlers.onSelect(2); break;
-        case 'Digit4': this.handlers.onSelect(3); break;
-        case 'Digit5': this.handlers.onSelect(4); break;
-        default: break;
-      }
+      const k = e.key.toLowerCase();
+      this.keys[k] = true;
+      if (k === ' ') { this.jumpQueued = true; e.preventDefault(); }
+      if (k === 'e') this.plant = true;
+      if (k === 'q') this.water = true;
+      if (k === 'r') this.restart = true;
+      if (k === 'escape') this.pause = true;
+      if (k >= '1' && k <= '5') this.hotbar = parseInt(k);
     });
-
     window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
+      this.keys[e.key.toLowerCase()] = false;
     });
-
-    window.addEventListener('blur', () => {
-      this.keys.clear();
-      this.held.left = false;
-      this.held.right = false;
-    });
-
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.locked) return;
-      if (e.button === 0) {
-        this.held.left = true;
-        this.handlers.onBreak();
-      } else if (e.button === 2) {
-        this.held.right = true;
-        this.handlers.onPlace();
+    window.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement === this.canvas) {
+        this.mouseDX += e.movementX;
+        this.mouseDY += e.movementY;
       }
     });
-
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.held.left = false;
-      if (e.button === 2) this.held.right = false;
-    });
-
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-    document.addEventListener('mousemove', (e) => {
-      if (!this.locked) return;
-      this.handlers.onLook(e.movementX || 0, e.movementY || 0);
-    });
-
-    document.addEventListener('pointerlockchange', () => {
-      this.locked = document.pointerLockElement === this.canvas;
-      if (!this.locked) {
-        this.held.left = false;
-        this.held.right = false;
-        this.keys.clear();
+    canvas.addEventListener('click', () => {
+      if (document.pointerLockElement !== this.canvas) {
+        try { canvas.requestPointerLock(); } catch(e){}
       }
-      this.handlers.onLockChange(this.locked);
     });
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0) this.leftClick = true;
+      if (e.button === 2) this.rightClick = true;
+    });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
-
-  get move() {
-    return {
-      forward: this.forward,
-      back: this.back,
-      left: this.left,
-      right: this.right,
-      jump: this.jump,
-    };
-  }
-
-  requestLock() {
-    if (this.locked) return;
-    const p = this.canvas.requestPointerLock?.();
-    if (p && typeof p.catch === 'function') p.catch(() => {});
-  }
-
-  exitLock() {
-    if (document.pointerLockElement) document.exitPointerLock();
-  }
-
-  releaseAll() {
-    this.keys.clear();
-    this.held.left = false;
-    this.held.right = false;
-  }
+  consumeJump() { const v = this.jumpQueued; this.jumpQueued = false; return v; }
+  consumeLeft() { const v = this.leftClick; this.leftClick = false; return v; }
+  consumeRight() { const v = this.rightClick; this.rightClick = false; return v; }
+  consumePlant() { const v = this.plant; this.plant = false; return v; }
+  consumeWater() { const v = this.water; this.water = false; return v; }
+  consumeRestart() { const v = this.restart; this.restart = false; return v; }
+  consumePause() { const v = this.pause; this.pause = false; return v; }
+  getLookDelta() { const d = {x:this.mouseDX, y:this.mouseDY}; this.mouseDX=0; this.mouseDY=0; return d; }
 }

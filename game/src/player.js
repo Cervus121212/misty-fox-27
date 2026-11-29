@@ -1,167 +1,90 @@
-// First-person player: mouse-look, block-collision movement, jumping and the
-// respawn point at camp. Feet position is `position`; the camera sits at eye height.
-
-import * as THREE from 'three';
-import { CONFIG } from './config.js';
-
-const EPS = 0.001;
-const forwardVec = new THREE.Vector3();
-const rightVec = new THREE.Vector3();
-const wish = new THREE.Vector3();
-const lookDir = new THREE.Vector3();
+import * as THREE from '../vendor/three.min.js';
 
 export class Player {
   constructor(camera, world) {
     this.camera = camera;
     this.world = world;
-    this.position = new THREE.Vector3();
-    this.velocity = new THREE.Vector3();
+    this.pos = new THREE.Vector3(-20, 3, 0);
+    this.vel = new THREE.Vector3(0,0,0);
     this.yaw = 0;
     this.pitch = 0;
     this.onGround = false;
-    this.invulnerable = 0;
-    this.bob = 0;
-    this.reset(world.spawn);
+    this.lives = 3;
+    this.spawn = new THREE.Vector3(-20, 3, 0);
+    this.height = 1.7;
+    this.radius = 0.3;
+    this.dead = false;
   }
 
-  reset(spawn) {
-    this.position.set(spawn.x, spawn.y, spawn.z);
-    this.velocity.set(0, 0, 0);
-    this.yaw = Math.PI * 0.15;
-    this.pitch = -0.06;
-    this.onGround = false;
-    this.invulnerable = 0;
-    this.syncCamera(0);
-  }
+  setSpawn(x,y,z){ this.spawn.set(x,y,z); }
 
-  respawn(spawn) {
-    this.reset(spawn);
-    this.invulnerable = 1.2;
-  }
-
-  look(dx, dy) {
-    this.yaw -= dx * 0.0022;
-    this.pitch -= dy * 0.0022;
-    const limit = Math.PI / 2 - 0.02;
-    this.pitch = Math.max(-limit, Math.min(limit, this.pitch));
-  }
-
-  direction() {
-    const cp = Math.cos(this.pitch);
-    lookDir.set(
-      -Math.sin(this.yaw) * cp,
-      Math.sin(this.pitch),
-      -Math.cos(this.yaw) * cp,
-    );
-    return lookDir;
-  }
-
-  eyePosition(target = new THREE.Vector3()) {
-    return target.set(
-      this.position.x,
-      this.position.y + CONFIG.eyeHeight,
-      this.position.z,
-    );
-  }
-
-  collides(x, y, z) {
-    const r = CONFIG.playerRadius;
-    const h = CONFIG.playerHeight;
-    const minX = Math.floor(x - r + EPS);
-    const maxX = Math.floor(x + r - EPS);
-    const minY = Math.floor(y + EPS);
-    const maxY = Math.floor(y + h - EPS);
-    const minZ = Math.floor(z - r + EPS);
-    const maxZ = Math.floor(z + r - EPS);
-    for (let bx = minX; bx <= maxX; bx += 1) {
-      for (let by = minY; by <= maxY; by += 1) {
-        for (let bz = minZ; bz <= maxZ; bz += 1) {
-          if (this.world.solid(bx, by, bz)) return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  update(dt, input) {
-    const sin = Math.sin(this.yaw);
-    const cos = Math.cos(this.yaw);
-    forwardVec.set(-sin, 0, -cos);
-    rightVec.set(cos, 0, -sin);
-
-    wish.set(0, 0, 0);
-    if (input.forward) wish.add(forwardVec);
-    if (input.back) wish.sub(forwardVec);
-    if (input.right) wish.add(rightVec);
-    if (input.left) wish.sub(rightVec);
-    if (wish.lengthSq() > 0) wish.normalize().multiplyScalar(CONFIG.walkSpeed);
-
-    this.velocity.x = wish.x;
-    this.velocity.z = wish.z;
-
-    if (input.jump && this.onGround) {
-      this.velocity.y = CONFIG.jumpSpeed;
-      this.onGround = false;
-    }
-    this.velocity.y -= CONFIG.gravity * dt;
-    if (this.velocity.y < -40) this.velocity.y = -40;
-
-    // Axis-separated movement so a wall stops one direction and lets the other slide.
-    const nx = this.position.x + this.velocity.x * dt;
-    if (!this.collides(nx, this.position.y, this.position.z)) {
-      this.position.x = nx;
-    } else {
-      this.velocity.x = 0;
-    }
-
-    const nz = this.position.z + this.velocity.z * dt;
-    if (!this.collides(this.position.x, this.position.y, nz)) {
-      this.position.z = nz;
-    } else {
-      this.velocity.z = 0;
-    }
-
-    const ny = this.position.y + this.velocity.y * dt;
-    if (!this.collides(this.position.x, ny, this.position.z)) {
-      this.position.y = ny;
-      this.onGround = false;
-    } else if (this.velocity.y <= 0) {
-      this.onGround = true;
-      this.velocity.y = 0;
-    } else {
-      this.velocity.y = 0;
-    }
-
-    if (this.invulnerable > 0) this.invulnerable = Math.max(0, this.invulnerable - dt);
-
-    // gentle head bob for walking feel
-    const speed = Math.hypot(this.velocity.x, this.velocity.z);
-    this.bob += dt * speed * 1.9;
-    this.syncCamera(speed);
-  }
-
-  syncCamera(speed) {
-    const bobY = this.onGround ? Math.sin(this.bob) * 0.035 * Math.min(1, speed / 4) : 0;
-    const bobX = this.onGround ? Math.cos(this.bob * 0.5) * 0.02 * Math.min(1, speed / 4) : 0;
-    this.camera.position.set(
-      this.position.x + bobX,
-      this.position.y + CONFIG.eyeHeight + bobY,
-      this.position.z,
-    );
+  applyLook(dx, dy) {
+    this.yaw -= dx * 0.002;
+    this.pitch -= dy * 0.002;
+    this.pitch = Math.max(-1.2, Math.min(1.2, this.pitch));
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
   }
 
-  // Is a placed block going to trap the player?
-  wouldTrap(x, y, z) {
-    const r = CONFIG.playerRadius + 0.08;
-    const h = CONFIG.playerHeight - 0.08;
-    const p = this.position;
-    return (
-      p.x + r > x && p.x - r < x + 1
-      && p.y + h > y && p.y + 0.02 < y + 1
-      && p.z + r > z && p.z - r < z + 1
-    );
+  update(dt, input, world) {
+    this.world = world;
+    const speed = 6;
+    // movement direction
+    const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    // careful: standard: forward = -z. We'll use yaw
+    const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const move = new THREE.Vector3();
+    if (input.keys['w']) move.add(forward);
+    if (input.keys['s']) move.sub(forward);
+    if (input.keys['a']) move.sub(right);
+    if (input.keys['d']) move.add(right);
+    if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
+    this.vel.x = move.x;
+    this.vel.z = move.z;
+
+    // gravity
+    if (!this.onGround) this.vel.y -= 24*dt;
+    else if (this.vel.y < 0) this.vel.y = 0;
+
+    // jump
+    if (input.consumeJump() && this.onGround) {
+      this.vel.y = 9;
+      this.onGround = false;
+    }
+
+    // integrate with collision
+    this._moveAxis('x', this.vel.x*dt, world);
+    this._moveAxis('z', this.vel.z*dt, world);
+    this._moveAxis('y', this.vel.y*dt, world);
+
+    // ground check
+    this.onGround = world.collides(this.pos.x, this.pos.y - 0.05, this.pos.z, this.radius, 0.1);
+    // actually check block below feet
+    if (world.get(Math.floor(this.pos.x), Math.floor(this.pos.y - 0.1), Math.floor(this.pos.z)) !== 0) this.onGround = true;
+    else this.onGround = false;
+
+    // fall off
+    if (this.pos.y < -20) {
+      this.respawn();
+    }
+
+    this.camera.position.set(this.pos.x, this.pos.y + 1.6, this.pos.z);
+  }
+
+  _moveAxis(axis, delta, world) {
+    this.pos[axis] += delta;
+    if (world.collides(this.pos.x, this.pos.y, this.pos.z, this.radius, this.height)) {
+      this.pos[axis] -= delta;
+      if (axis === 'y' && delta < 0) this.onGround = true;
+      if (axis === 'y') this.vel.y = 0;
+    }
+  }
+
+  respawn() {
+    this.lives--;
+    this.pos.copy(this.spawn);
+    this.vel.set(0,0,0);
   }
 }

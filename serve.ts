@@ -1,61 +1,49 @@
-// Local play-test server for Verdant Drift (Node 22+, standard library only).
-//   node serve.ts            → http://localhost:8080/game/index.html
-// Serves the repository root so game/ and its vendored three.js load exactly as
-// they will from the graded output folder. No external network, no build step.
-
+import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
-import { extname, join, normalize, relative, isAbsolute } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const port = Number(process.env.PORT ?? 8080);
+const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
+const args = process.argv.slice(2);
+const portIndex = args.indexOf('--port');
+const requested = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
+const port = Number.isInteger(requested) && requested > 0 && requested < 65536 ? requested : 8080;
 
-const TYPES: Record<string, string> = {
+const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.txt': 'text/plain; charset=utf-8',
 };
 
-function resolveFile(urlPath: string): string | null {
-  const clean = decodeURIComponent(urlPath.split('?')[0]);
-  const candidate = normalize(join(here, clean));
-  const rel = relative(here, candidate);
-  if (rel.startsWith('..') || isAbsolute(rel)) return null;
-  if (!existsSync(candidate) || !statSync(candidate).isFile()) return null;
-  return candidate;
-}
-
-const server = createServer((req, res) => {
-  const url = req.url ?? '/';
-  if (url === '/' || url === '/index.html') {
-    res.writeHead(302, { location: '/game/index.html' });
-    res.end();
-    return;
+createServer((request, response) => {
+  const url = new URL(request.url ?? '/', 'http://localhost');
+  let pathname;
+  try { pathname = decodeURIComponent(url.pathname); }
+  catch { response.writeHead(400).end('bad request'); return; }
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  const file = resolve(join(root, normalize(pathname)));
+  if (file !== root && !file.startsWith(root + sep)) {
+    response.writeHead(403).end('forbidden'); return;
   }
-  const file = resolveFile(url);
-  if (!file) {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end('not found');
-    return;
+  let size;
+  try {
+    const stats = statSync(file);
+    if (!stats.isFile()) throw new Error('not a file');
+    size = stats.size;
+  } catch {
+    response.writeHead(404).end('not found'); return;
   }
-  const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
-  res.writeHead(200, {
-    'content-type': type,
+  response.writeHead(200, {
+    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'content-length': size,
     'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
   });
-  createReadStream(file).pipe(res);
-});
-
-server.listen(port, () => {
-  console.log(`Verdant Drift → http://localhost:${port}/game/index.html`);
+  createReadStream(file).pipe(response);
+}).listen(port, '127.0.0.1', () => {
+  console.log(`game/ is on http://localhost:${port}`);
 });
